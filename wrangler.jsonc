@@ -1,0 +1,50 @@
+{
+  // TOLB website: static pages + a small Worker for sign-in, creator pages and live status.
+  "name": "tolb-website",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*", "/auth/*", "/creator/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tolb",
+      // Replace with the id printed by: npx wrangler d1 create tolb
+      "database_id": "3660f9e1-0cd2-46c1-b2b3-dc3eb05b89aa"
+    }
+  ],
+  // Refresh Twitch live status every 2 minutes.
+  "triggers": { "crons": ["*/2 * * * *"] },
+  "vars": {
+    "SITE_URL": "https://tolb.stream",
+    // Your Discord server (guild) id and the role that marks an approved creator.
+    "DISCORD_GUILD_ID": "461425947355381770",
+    "DISCORD_CREATOR_ROLE_ID": "1184625002105032754",
+    // Comma-separated Discord user ids that can open /admin.
+    "ADMIN_DISCORD_IDS": "461424429621051403"
+  },
+  // Settings for the test (preview) builds Cloudflare makes for pull requests.
+  // Previews don't copy the settings above, so they're repeated here.
+  "previews": {
+    "vars": {
+      "SITE_URL": "https://tolb.stream",
+      "DISCORD_GUILD_ID": "461425947355381770",
+      "DISCORD_CREATOR_ROLE_ID": "1184625002105032754",
+      "ADMIN_DISCORD_IDS": "461424429621051403"
+    },
+    "d1_databases": [
+      {
+        "binding": "DB",
+        "database_name": "tolb",
+        "database_id": "3660f9e1-0cd2-46c1-b2b3-dc3eb05b89aa"
+      }
+    ]
+  }
+  // Secrets (set with `npx wrangler secret put NAME`, never put them in this file):
+  // DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET
+}
