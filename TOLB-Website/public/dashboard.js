@@ -184,7 +184,9 @@ form.addEventListener("submit", async (event) => {
 /* ---------- start ---------- */
 
 async function init() {
-    if (new URLSearchParams(location.search).get("error")) $("signinError").hidden = false;
+    const err = new URLSearchParams(location.search).get("error");
+    if (err === "setup") $("setupError").hidden = false;
+    else if (err) $("signinError").hidden = false;
     try {
         const res = await fetch("/api/me");
         const me = await res.json();
@@ -192,6 +194,7 @@ async function init() {
         $("logoutButton").hidden = false;
         if (!me.approved) {
             $("pendingName").textContent = (me.user.name || "CREATOR").toUpperCase();
+            $("memberNote").hidden = !me.member;
             show("statePending");
             return;
         }

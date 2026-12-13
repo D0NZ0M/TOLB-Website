@@ -7,9 +7,7 @@
     <meta name="description" content="TOLB creators who are streaming right now.">
     <link rel="icon" href="/favicon.ico">
     <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Permanent+Marker&family=Rajdhani:wght@500;600;700&family=Russo+One&display=swap">
+    <link rel="stylesheet" href="/fonts/fonts.css">
     <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -18,11 +16,12 @@
     <nav class="navbar">
         <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
         <div class="nav-links">
-            <a href="/">Home</a>
             <a href="/live" class="active">Live Now</a>
             <a href="/#creators">Creators</a>
-            <a href="/#discord">Discord</a>
-            <a href="/#about">About</a>
+            <a href="/schedule">Schedule</a>
+            <a href="/leaderboard">Leaderboard</a>
+            <a href="/giveaways">Giveaways</a>
+            <a href="/community">Community</a>
         </div>
         <a href="/dashboard" class="nav-button">CREATOR LOGIN</a>
     </nav>
@@ -43,9 +42,33 @@
 </main>
 
 <footer>
-    <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
-    <p>YOUR STREAM. YOUR COMMUNITY. YOUR LEADERBOARD.</p>
-    <p class="copyright">© 2026 ToLB. All rights reserved.</p>
+    <div class="footer-grid">
+        <div class="footer-brand">
+            <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
+            <p>YOUR STREAM. YOUR COMMUNITY. YOUR LEADERBOARD.</p>
+        </div>
+        <div class="footer-col">
+            <h4>EXPLORE</h4>
+            <a href="/live">Live Now</a>
+            <a href="/#creators">Creators</a>
+            <a href="/schedule">Schedule</a>
+            <a href="/leaderboard">Leaderboard</a>
+        </div>
+        <div class="footer-col">
+            <h4>COMMUNITY</h4>
+            <a href="/community">About ToLB</a>
+            <a href="/promotions">Promotions</a>
+            <a href="/giveaways">Giveaways</a>
+            <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">Discord</a>
+        </div>
+        <div class="footer-col">
+            <h4>CREATORS</h4>
+            <a href="/dashboard">Creator Login</a>
+            <a href="/#apply">Apply to Join</a>
+            <a href="/community#charter">The ToLB Charter</a>
+        </div>
+    </div>
+    <p class="copyright">© 2026 ToLB. Free from ads, surveillance and algorithmic manipulation.</p>
 </footer>
 
 <script src="/live.js"></script>

@@ -1,79 +1,197 @@
-/* TOLB admin: list creators and hide/show their pages. */
-
-const body = document.getElementById("adminBody");
+/* ToLB admin: creators, Creator of the Week, giveaways, events. */
+const el = ToLB.el;
+const $ = (id) => document.getElementById(id);
 
 function cell(text, className) {
-    const td = document.createElement("td");
-    if (className) td.className = className;
-    if (text !== undefined) td.textContent = text;
+    const td = el("td", className, text);
     return td;
 }
 
-function message(text) {
+function messageRow(body, text, cols) {
     body.innerHTML = "";
-    const tr = document.createElement("tr");
+    const tr = el("tr");
     const td = cell(text, "muted");
-    td.colSpan = 6;
+    td.colSpan = cols;
     tr.appendChild(td);
     body.appendChild(tr);
 }
 
-async function setHidden(id, hidden, button) {
-    button.disabled = true;
-    const res = await fetch("/api/admin/creators/" + encodeURIComponent(id), {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ hidden }),
+// A button that asks "sure?" on the first click instead of a pop-up.
+function confirmButton(label, onConfirm, danger) {
+    const b = el("button", "button secondary small-button" + (danger ? " danger" : ""), label);
+    b.type = "button";
+    let armed = false;
+    b.addEventListener("click", async () => {
+        if (!armed) {
+            armed = true; b.textContent = "SURE?";
+            setTimeout(() => { armed = false; b.textContent = label; }, 3000);
+            return;
+        }
+        b.disabled = true;
+        try { await onConfirm(); } catch (e) { b.textContent = "ERROR"; b.title = e.message; }
     });
-    if (!res.ok) {
-        button.disabled = false;
-        button.textContent = "ERROR";
-        return;
-    }
-    load();
+    return b;
 }
 
-async function load() {
-    const res = await fetch("/api/admin/creators");
-    if (res.status === 403) {
-        message("You need to be signed in as a TOLB admin to see this page.");
-        return;
-    }
-    const list = await res.json();
-    if (!list.length) { message("No creators yet."); return; }
+function actionButton(label, fn) {
+    const b = el("button", "button secondary small-button", label);
+    b.type = "button";
+    b.addEventListener("click", async () => {
+        b.disabled = true;
+        try { await fn(); } catch (e) { b.textContent = "ERROR"; b.title = e.message; b.disabled = false; }
+    });
+    return b;
+}
 
-    body.innerHTML = "";
-    list.forEach(c => {
-        const tr = document.createElement("tr");
-        tr.appendChild(cell(c.name));
-        tr.appendChild(cell(c.twitch || "—"));
-        tr.appendChild(cell(c.hasRole ? "✓ Has role" : "No role", c.hasRole ? "ok" : "warn"));
-        tr.appendChild(cell(c.live ? "● LIVE" : "—", c.live ? "live-text" : ""));
+function localToIso(value) {
+    return value ? new Date(value).toISOString() : "";
+}
 
-        const pageTd = cell();
-        if (c.hasRole && !c.hidden) {
-            const a = document.createElement("a");
-            a.href = "/creator/" + encodeURIComponent(c.slug);
-            a.textContent = "/creator/" + c.slug;
-            a.className = "text-link";
-            a.target = "_blank";
-            pageTd.appendChild(a);
-        } else {
-            pageTd.textContent = c.hidden ? "Hidden" : "Not shown";
-            pageTd.className = "muted";
+function wireForm(form, submit) {
+    const ok = form.querySelector("[data-ok]");
+    const err = form.querySelector("[data-err]");
+    form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        ok.hidden = true; err.hidden = true;
+        const btn = form.querySelector("button[type=submit]");
+        btn.disabled = true;
+        try {
+            await submit(new FormData(form));
+            ok.hidden = false;
+            setTimeout(() => { ok.hidden = true; }, 3000);
+        } catch (ex) {
+            err.textContent = ex.message; err.hidden = false;
+        } finally {
+            btn.disabled = false;
         }
-        tr.appendChild(pageTd);
+    });
+}
 
-        const actionTd = cell();
-        const button = document.createElement("button");
-        button.className = "button secondary small-button";
-        button.textContent = c.hidden ? "SHOW" : "HIDE";
-        button.addEventListener("click", () => setHidden(c.id, !c.hidden, button));
-        actionTd.appendChild(button);
-        tr.appendChild(actionTd);
+/* ---------- creators + featured ---------- */
 
+let creators = [];
+
+async function loadCreators() {
+    const body = $("adminBody");
+    creators = await ToLB.get("/api/admin/creators");
+    if (!creators.length) { messageRow(body, "No creators yet.", 6); }
+    else {
+        body.innerHTML = "";
+        creators.forEach(c => {
+            const tr = el("tr");
+            tr.appendChild(cell(c.name));
+            tr.appendChild(cell(c.twitch || "—"));
+            tr.appendChild(cell(c.hasRole ? "✓ Has role" : "No role", c.hasRole ? "ok" : "warn"));
+            tr.appendChild(cell(c.live ? "● LIVE" : "—", c.live ? "live-text" : ""));
+            const pageTd = cell();
+            if (c.hasRole && !c.hidden) pageTd.appendChild(ToLB.link("/creator/" + encodeURIComponent(c.slug), "text-link", "/creator/" + c.slug, true));
+            else { pageTd.textContent = c.hidden ? "Hidden" : "Not shown"; pageTd.className = "muted"; }
+            tr.appendChild(pageTd);
+            const act = cell();
+            act.appendChild(actionButton(c.hidden ? "SHOW" : "HIDE", async () => {
+                await ToLB.send("/api/admin/creators/" + encodeURIComponent(c.id), "PUT", { hidden: !c.hidden });
+                loadCreators();
+            }));
+            tr.appendChild(act);
+            body.appendChild(tr);
+        });
+    }
+
+    const select = $("featuredSelect");
+    const current = await ToLB.get("/api/admin/featured").catch(() => ({}));
+    select.innerHTML = "";
+    select.appendChild(el("option", "", "None"));
+    select.firstChild.value = "";
+    creators.filter(c => c.hasRole && !c.hidden).forEach(c => {
+        const o = el("option", "", c.name);
+        o.value = c.slug;
+        select.appendChild(o);
+    });
+    select.value = current.slug || "";
+    $("featuredForm").elements.note.value = current.note || "";
+}
+
+wireForm($("featuredForm"), async (fd) => {
+    await ToLB.send("/api/admin/featured", "PUT", { slug: fd.get("slug"), note: fd.get("note") });
+});
+
+/* ---------- giveaways ---------- */
+
+async function loadGiveaways() {
+    const body = $("giveawayBody");
+    const list = await ToLB.get("/api/admin/giveaways");
+    if (!list.length) { messageRow(body, "No giveaways yet. Start one above.", 5); return; }
+    body.innerHTML = "";
+    list.forEach(g => {
+        const tr = el("tr");
+        const name = cell();
+        name.append(el("strong", "", g.prize), el("div", "muted small", g.title));
+        tr.appendChild(name);
+        tr.appendChild(cell(ToLB.when(g.endsAt)));
+        tr.appendChild(cell(String(g.entries)));
+        const status = g.status === "drawn" ? "🏆 " + g.winner : g.open ? "Open · " + ToLB.countdown(g.endsAt) : "Ended, not drawn";
+        tr.appendChild(cell(status, g.status === "drawn" ? "ok" : g.open ? "" : "warn"));
+        const act = cell("", "actions-cell");
+        if (g.open) act.appendChild(actionButton("END NOW", async () => { await ToLB.send(`/api/admin/giveaways/${g.id}/close`, "POST"); loadGiveaways(); }));
+        if (!g.open || g.status === "closed") {
+            act.appendChild(actionButton(g.status === "drawn" ? "REDRAW" : "DRAW WINNER", async () => {
+                await ToLB.send(`/api/admin/giveaways/${g.id}/draw`, "POST", { excludePastWinners: $("excludePast").checked });
+                loadGiveaways();
+            }));
+        }
+        act.appendChild(confirmButton("DELETE", async () => { await ToLB.send(`/api/admin/giveaways/${g.id}`, "DELETE"); loadGiveaways(); }, true));
+        tr.appendChild(act);
         body.appendChild(tr);
     });
 }
 
-load();
+wireForm($("giveawayForm"), async (fd) => {
+    await ToLB.send("/api/admin/giveaways", "POST", {
+        title: fd.get("title"), prize: fd.get("prize"), description: fd.get("description"),
+        endsAt: localToIso(fd.get("endsAt")),
+    });
+    $("giveawayForm").reset();
+    loadGiveaways();
+});
+
+/* ---------- events ---------- */
+
+async function loadEvents() {
+    const body = $("eventBody");
+    const list = await ToLB.get("/api/admin/events");
+    if (!list.length) { messageRow(body, "No upcoming events.", 4); return; }
+    body.innerHTML = "";
+    list.forEach(ev => {
+        const tr = el("tr");
+        tr.appendChild(cell(ev.title));
+        tr.appendChild(cell(ToLB.when(ev.startsAt)));
+        tr.appendChild(cell(ev.game || "—"));
+        const act = cell();
+        act.appendChild(confirmButton("DELETE", async () => { await ToLB.send(`/api/admin/events/${ev.id}`, "DELETE"); loadEvents(); }, true));
+        tr.appendChild(act);
+        body.appendChild(tr);
+    });
+}
+
+wireForm($("eventForm"), async (fd) => {
+    await ToLB.send("/api/admin/events", "POST", {
+        title: fd.get("title"), game: fd.get("game"), host: fd.get("host"), link: fd.get("link"),
+        description: fd.get("description"), startsAt: localToIso(fd.get("startsAt")), endsAt: localToIso(fd.get("endsAt")),
+    });
+    $("eventForm").reset();
+    loadEvents();
+});
+
+/* ---------- start ---------- */
+
+(async function () {
+    try {
+        await loadCreators();
+    } catch (e) {
+        $("adminTools").hidden = true;
+        $("adminGate").hidden = false;
+        return;
+    }
+    loadGiveaways().catch(() => {});
+    loadEvents().catch(() => {});
+})();

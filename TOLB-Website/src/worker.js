@@ -12,12 +12,46 @@ const SESSION_DAYS = 30;
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const LIVE_STALE_SECONDS = 180;
 
+/* ---------- database setup (runs once per server start) ---------- */
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS creators (discord_id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
+    discord_avatar TEXT, avatar_url TEXT, bio TEXT DEFAULT '', main_games TEXT DEFAULT '', twitch TEXT DEFAULT '',
+    youtube TEXT DEFAULT '', kick TEXT DEFAULT '', featured_video TEXT DEFAULT '', community TEXT DEFAULT 'TOLB',
+    socials TEXT DEFAULT '[]', schedule TEXT DEFAULT '[]', timezone TEXT DEFAULT 'America/New_York',
+    has_role INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, is_live INTEGER NOT NULL DEFAULT 0,
+    live_title TEXT, live_game TEXT, live_viewers INTEGER, live_thumbnail TEXT, live_started_at TEXT, live_checked_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, discord_id TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT, expires_at INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS giveaways (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, prize TEXT NOT NULL,
+    description TEXT DEFAULT '', ends_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', winner_id TEXT, winner_name TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS giveaway_entries (giveaway_id INTEGER NOT NULL, discord_id TEXT NOT NULL, name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (giveaway_id, discord_id))`,
+  `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT DEFAULT '',
+    game TEXT DEFAULT '', host TEXT DEFAULT '', link TEXT DEFAULT '', starts_at TEXT NOT NULL, ends_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS live_minutes (discord_id TEXT NOT NULL, week_start TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (discord_id, week_start))`,
+];
+
+let schemaReady = false;
+async function ensureSchema(env) {
+  if (schemaReady) return;
+  await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  schemaReady = true;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
     try {
+      if (path.startsWith("/api/") || path.startsWith("/auth/") || path.startsWith("/creator/")) {
+        await ensureSchema(env);
+      }
       // ---- Sign-in ----
       if (path === "/auth/discord/login") return discordLogin(request, env);
       if (path === "/auth/discord/callback") return discordCallback(request, env, url);
@@ -37,6 +71,19 @@ export default {
         if (request.method === "GET") return getMe(request, env);
         if (request.method === "PUT") return updateMe(request, env);
         return json({ error: "Method not allowed" }, 405);
+      }
+      // community features
+      if (path === "/api/giveaways" && request.method === "GET") return listGiveaways(request, env);
+      const enterMatch = path.match(/^\/api\/giveaways\/(\d{1,9})\/enter$/);
+      if (enterMatch && request.method === "POST") return enterGiveaway(request, env, Number(enterMatch[1]));
+      if (path === "/api/events" && request.method === "GET") return listEvents(env);
+      if (path === "/api/schedule" && request.method === "GET") return json(await scheduleData(env));
+      if (path === "/api/featured" && request.method === "GET") return json(await featuredCreator(env));
+      if (path === "/api/leaderboard" && request.method === "GET") return json(await leaderboard(env));
+
+      // admin tools
+      if (path.startsWith("/api/admin/") && path !== "/api/admin/creators" && !/^\/api\/admin\/creators\//.test(path)) {
+        return adminRoutes(request, env, path);
       }
       if (path === "/api/admin/creators" && request.method === "GET") return adminList(request, env);
       const adminMatch = path.match(/^\/api\/admin\/creators\/(\d{5,25})$/);
@@ -61,7 +108,7 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(refreshLive(env));
+    ctx.waitUntil(ensureSchema(env).then(() => refreshLive(env)));
   },
 };
 
@@ -156,6 +203,9 @@ function redirectUri(env, request) {
 }
 
 function discordLogin(request, env) {
+  if (!env.DISCORD_CLIENT_ID || !env.DISCORD_CLIENT_SECRET) {
+    return redirect("/dashboard?error=setup");
+  }
   const state = randomToken(16);
   const params = new URLSearchParams({
     client_id: env.DISCORD_CLIENT_ID,
@@ -199,11 +249,13 @@ async function discordCallback(request, env, url) {
 
   // Is this person in the TOLB server, and do they have the creator role?
   let hasRole = false;
+  let inGuild = false;
   const memberRes = await fetch(
     `https://discord.com/api/users/@me/guilds/${env.DISCORD_GUILD_ID}/member`,
     { headers: auth }
   );
   if (memberRes.ok) {
+    inGuild = true;
     const member = await memberRes.json();
     hasRole = Array.isArray(member.roles) && member.roles.includes(env.DISCORD_CREATOR_ROLE_ID);
   }
@@ -229,7 +281,7 @@ async function discordCallback(request, env, url) {
   // Remember who they are even if not approved yet, so the dashboard can say so.
   await env.DB.prepare(
     "INSERT INTO kv (k, v, expires_at) VALUES (?, ?, NULL) ON CONFLICT(k) DO UPDATE SET v = excluded.v"
-  ).bind(`user:${user.id}`, JSON.stringify({ id: user.id, name: displayName, avatar, hasRole })).run();
+  ).bind(`user:${user.id}`, JSON.stringify({ id: user.id, name: displayName, avatar, hasRole, inGuild: inGuild || isAdmin(env, user.id) })).run();
 
   const token = randomToken(32);
   const expires = Date.now() + SESSION_DAYS * 86400 * 1000;
@@ -300,6 +352,7 @@ async function getMe(request, env) {
     signedIn: true,
     approved,
     admin: isAdmin(env, session.discordId),
+    member: !!(user.inGuild || approved || isAdmin(env, session.discordId)),
     user: { name: user.name || "", avatar: user.avatar || "" },
     creator: approved ? rowToPrivate(row) : null,
   });
@@ -597,9 +650,7 @@ async function creatorPage(request, env, slug) {
   ${avatar ? `<meta property="og:image" content="${esc(avatar)}">` : ""}
   <meta property="og:url" content="${esc(pageUrl)}">
   <link rel="icon" href="/favicon.ico">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Permanent+Marker&family=Rajdhani:wght@500;600;700&family=Russo+One&display=swap">
+  <link rel="stylesheet" href="/fonts/fonts.css">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -645,25 +696,50 @@ ${siteFooter()}
 
 function siteHeader() {
   return `<header>
-  <nav class="navbar">
-    <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
-    <div class="nav-links">
-      <a href="/">Home</a>
-      <a href="/live">Live Now</a>
-      <a href="/#creators">Creators</a>
-      <a href="/#discord">Discord</a>
-      <a href="/#about">About</a>
-    </div>
-    <a href="/dashboard" class="nav-button">CREATOR LOGIN</a>
-  </nav>
+    <nav class="navbar">
+        <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
+        <div class="nav-links">
+            <a href="/live">Live Now</a>
+            <a href="/#creators">Creators</a>
+            <a href="/schedule">Schedule</a>
+            <a href="/leaderboard">Leaderboard</a>
+            <a href="/giveaways">Giveaways</a>
+            <a href="/community">Community</a>
+        </div>
+        <a href="/dashboard" class="nav-button">CREATOR LOGIN</a>
+    </nav>
 </header>`;
 }
 
 function siteFooter() {
   return `<footer>
-  <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
-  <p>YOUR STREAM. YOUR COMMUNITY. YOUR LEADERBOARD.</p>
-  <p class="copyright">© 2026 ToLB. All rights reserved.</p>
+    <div class="footer-grid">
+        <div class="footer-brand">
+            <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
+            <p>YOUR STREAM. YOUR COMMUNITY. YOUR LEADERBOARD.</p>
+        </div>
+        <div class="footer-col">
+            <h4>EXPLORE</h4>
+            <a href="/live">Live Now</a>
+            <a href="/#creators">Creators</a>
+            <a href="/schedule">Schedule</a>
+            <a href="/leaderboard">Leaderboard</a>
+        </div>
+        <div class="footer-col">
+            <h4>COMMUNITY</h4>
+            <a href="/community">About ToLB</a>
+            <a href="/promotions">Promotions</a>
+            <a href="/giveaways">Giveaways</a>
+            <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">Discord</a>
+        </div>
+        <div class="footer-col">
+            <h4>CREATORS</h4>
+            <a href="/dashboard">Creator Login</a>
+            <a href="/#apply">Apply to Join</a>
+            <a href="/community#charter">The ToLB Charter</a>
+        </div>
+    </div>
+    <p class="copyright">© 2026 ToLB. Free from ads, surveillance and algorithmic manipulation.</p>
 </footer>`;
 }
 
@@ -713,7 +789,12 @@ function maybeRefreshLive(env, ctx) {
 
 async function refreshLive(env) {
   if (!env.TWITCH_CLIENT_ID || !env.TWITCH_CLIENT_SECRET) return;
-  await kvSet(env, "live_refreshed", String(Date.now()), null);
+  const prevRaw = await env.DB.prepare("SELECT v FROM kv WHERE k = 'live_refreshed'").first();
+  const prev = prevRaw ? Number(prevRaw.v) : 0;
+  const nowMs = Date.now();
+  await kvSet(env, "live_refreshed", String(nowMs), null);
+  // minutes since last check, capped so a long gap doesn't over-count
+  const elapsed = prev ? Math.min(5, Math.max(0, Math.round((nowMs - prev) / 60000))) : 0;
 
   const { results } = await env.DB.prepare(
     "SELECT discord_id, twitch FROM creators WHERE has_role = 1 AND hidden = 0 AND twitch != ''"
@@ -758,5 +839,281 @@ async function refreshLive(env) {
       r.discord_id
     );
   });
+  const week = weekStart(new Date());
+  if (elapsed > 0) {
+    for (const r of results) {
+      if (!live.get(r.twitch.toLowerCase())) continue;
+      stmts.push(env.DB.prepare(
+        `INSERT INTO live_minutes (discord_id, week_start, minutes) VALUES (?, ?, ?)
+         ON CONFLICT(discord_id, week_start) DO UPDATE SET minutes = minutes + excluded.minutes`
+      ).bind(r.discord_id, week, elapsed));
+    }
+  }
   await env.DB.batch(stmts);
+}
+
+// Monday (UTC) of the given date, as YYYY-MM-DD
+function weekStart(d) {
+  const day = (d.getUTCDay() + 6) % 7;
+  const monday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day));
+  return monday.toISOString().slice(0, 10);
+}
+
+/* =========================================================
+   COMMUNITY FEATURES
+   giveaways, events, schedule, featured creator, leaderboard
+========================================================= */
+
+async function userInfo(env, discordId) {
+  const row = await env.DB.prepare("SELECT v FROM kv WHERE k = ?").bind(`user:${discordId}`).first();
+  return row ? safeParse(row.v, {}) : {};
+}
+
+function isoOrNull(value) {
+  const t = Date.parse(value);
+  if (!value || Number.isNaN(t)) return null;
+  return new Date(t).toISOString();
+}
+
+/* ---------- giveaways ---------- */
+
+function giveawayOpen(g) {
+  return g.status === "open" && Date.parse(g.ends_at) > Date.now();
+}
+
+async function listGiveaways(request, env) {
+  const session = await getSession(request, env);
+  const { results } = await env.DB.prepare(
+    `SELECT g.*, (SELECT COUNT(*) FROM giveaway_entries e WHERE e.giveaway_id = g.id) AS entries
+       FROM giveaways g ORDER BY g.ends_at DESC LIMIT 40`
+  ).all();
+
+  let mine = new Set();
+  if (session && results.length) {
+    const { results: entered } = await env.DB.prepare(
+      "SELECT giveaway_id FROM giveaway_entries WHERE discord_id = ?"
+    ).bind(session.discordId).all();
+    mine = new Set(entered.map((e) => e.giveaway_id));
+  }
+
+  const shape = (g) => ({
+    id: g.id,
+    title: g.title,
+    prize: g.prize,
+    description: g.description || "",
+    endsAt: g.ends_at,
+    open: giveawayOpen(g),
+    entries: g.entries,
+    entered: mine.has(g.id),
+    winner: g.status === "drawn" ? g.winner_name : null,
+  });
+
+  const all = results.map(shape);
+  return json({
+    signedIn: !!session,
+    active: all.filter((g) => g.open).sort((a, b) => Date.parse(a.endsAt) - Date.parse(b.endsAt)),
+    ended: all.filter((g) => !g.open).slice(0, 12),
+  });
+}
+
+async function enterGiveaway(request, env, id) {
+  if (!sameOrigin(request, env)) return json({ error: "Bad origin" }, 403);
+  const session = await getSession(request, env);
+  if (!session) return json({ error: "Sign in with Discord to enter." }, 401);
+
+  const user = await userInfo(env, session.discordId);
+  const creator = await env.DB.prepare("SELECT has_role FROM creators WHERE discord_id = ?").bind(session.discordId).first();
+  const member = user.inGuild || (creator && creator.has_role) || isAdmin(env, session.discordId);
+  if (!member) return json({ error: "Join the ToLB Discord first, then sign in again to enter." }, 403);
+
+  const g = await env.DB.prepare("SELECT * FROM giveaways WHERE id = ?").bind(id).first();
+  if (!g || !giveawayOpen(g)) return json({ error: "This giveaway is closed." }, 400);
+
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO giveaway_entries (giveaway_id, discord_id, name) VALUES (?, ?, ?)"
+  ).bind(id, session.discordId, String(user.name || "ToLB member").slice(0, 40)).run();
+  return json({ ok: true });
+}
+
+/* ---------- events ---------- */
+
+async function listEvents(env) {
+  const cutoff = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM events WHERE COALESCE(ends_at, starts_at) >= ? ORDER BY starts_at LIMIT 30"
+  ).bind(cutoff).all();
+  return json(results.map((e) => ({
+    id: e.id, title: e.title, description: e.description || "", game: e.game || "",
+    host: e.host || "", link: e.link || "", startsAt: e.starts_at, endsAt: e.ends_at,
+  })));
+}
+
+/* ---------- schedule ---------- */
+
+async function scheduleData(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM creators WHERE has_role = 1 AND hidden = 0 ORDER BY display_name COLLATE NOCASE"
+  ).all();
+  return results
+    .map((row) => {
+      const c = rowToPublic(row);
+      const schedule = normalizeSchedule(safeParse(row.schedule, [])).filter((d) => d.on);
+      return { ...c, timezone: row.timezone || "America/New_York", schedule };
+    })
+    .filter((c) => c.schedule.length);
+}
+
+/* ---------- featured creator (Creator of the Week) ---------- */
+
+async function featuredCreator(env) {
+  const raw = await kvGet(env, "featured");
+  const f = raw ? safeParse(raw, null) : null;
+  if (!f || !f.slug) return null;
+  const row = await env.DB.prepare("SELECT * FROM creators WHERE slug = ? AND has_role = 1 AND hidden = 0").bind(f.slug).first();
+  if (!row) return null;
+  return { ...rowToPublic(row), note: f.note || "", since: f.since || null };
+}
+
+/* ---------- leaderboard ---------- */
+
+async function leaderboard(env) {
+  const week = weekStart(new Date());
+  const q = (sql, ...args) => env.DB.prepare(sql).bind(...args).all().then((r) => r.results);
+  const weekly = await q(
+    `SELECT c.*, m.minutes AS mins FROM live_minutes m JOIN creators c ON c.discord_id = m.discord_id
+      WHERE m.week_start = ? AND c.has_role = 1 AND c.hidden = 0 ORDER BY m.minutes DESC LIMIT 25`, week
+  );
+  const allTime = await q(
+    `SELECT c.*, SUM(m.minutes) AS mins FROM live_minutes m JOIN creators c ON c.discord_id = m.discord_id
+      WHERE c.has_role = 1 AND c.hidden = 0 GROUP BY c.discord_id ORDER BY mins DESC LIMIT 25`
+  );
+  const shape = (r) => ({ ...rowToPublic(r), hours: Math.round((r.mins / 60) * 10) / 10 });
+  return { weekStart: week, weekly: weekly.map(shape), allTime: allTime.map(shape) };
+}
+
+/* ---------- admin tools ---------- */
+
+async function requireAdmin(request, env) {
+  const session = await getSession(request, env);
+  if (!session || !isAdmin(env, session.discordId)) return null;
+  return session;
+}
+
+async function readJson(request) {
+  try { return await request.json(); } catch { return null; }
+}
+
+async function adminRoutes(request, env, path) {
+  const session = await requireAdmin(request, env);
+  if (!session) return json({ error: "Not allowed" }, 403);
+  const method = request.method;
+  if (method !== "GET" && !sameOrigin(request, env)) return json({ error: "Bad origin" }, 403);
+
+  // --- giveaways ---
+  if (path === "/api/admin/giveaways" && method === "GET") {
+    const { results } = await env.DB.prepare(
+      `SELECT g.*, (SELECT COUNT(*) FROM giveaway_entries e WHERE e.giveaway_id = g.id) AS entries
+         FROM giveaways g ORDER BY g.created_at DESC LIMIT 50`
+    ).all();
+    return json(results.map((g) => ({
+      id: g.id, title: g.title, prize: g.prize, endsAt: g.ends_at, status: g.status,
+      open: giveawayOpen(g), entries: g.entries, winner: g.winner_name,
+    })));
+  }
+
+  if (path === "/api/admin/giveaways" && method === "POST") {
+    const b = await readJson(request);
+    const title = cleanText(b && b.title, 80);
+    const prize = cleanText(b && b.prize, 80);
+    const endsAt = isoOrNull(b && b.endsAt);
+    if (!title || !prize || !endsAt) return json({ error: "Title, prize and end time are required." }, 400);
+    if (Date.parse(endsAt) <= Date.now()) return json({ error: "End time must be in the future." }, 400);
+    await env.DB.prepare("INSERT INTO giveaways (title, prize, description, ends_at) VALUES (?, ?, ?, ?)")
+      .bind(title, prize, cleanText(b.description, 600), endsAt).run();
+    return json({ ok: true });
+  }
+
+  const gMatch = path.match(/^\/api\/admin\/giveaways\/(\d{1,9})(\/draw|\/close)?$/);
+  if (gMatch) {
+    const id = Number(gMatch[1]);
+    const action = gMatch[2];
+    const g = await env.DB.prepare("SELECT * FROM giveaways WHERE id = ?").bind(id).first();
+    if (!g) return json({ error: "Giveaway not found." }, 404);
+
+    if (!action && method === "DELETE") {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM giveaway_entries WHERE giveaway_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM giveaways WHERE id = ?").bind(id),
+      ]);
+      return json({ ok: true });
+    }
+
+    if (action === "/close" && method === "POST") {
+      await env.DB.prepare("UPDATE giveaways SET status = 'closed' WHERE id = ? AND status = 'open'").bind(id).run();
+      return json({ ok: true });
+    }
+
+    if (action === "/draw" && method === "POST") {
+      if (giveawayOpen(g)) return json({ error: "End the giveaway before drawing a winner." }, 400);
+      const b = (await readJson(request)) || {};
+      let sql = "SELECT discord_id, name FROM giveaway_entries WHERE giveaway_id = ?";
+      if (b.excludePastWinners) {
+        sql += " AND discord_id NOT IN (SELECT winner_id FROM giveaways WHERE winner_id IS NOT NULL AND id != ?)";
+      }
+      const stmt = b.excludePastWinners ? env.DB.prepare(sql).bind(id, id) : env.DB.prepare(sql).bind(id);
+      const { results } = await stmt.all();
+      if (!results.length) return json({ error: "No eligible entries to draw from." }, 400);
+      const pick = new Uint32Array(1);
+      crypto.getRandomValues(pick);
+      const winner = results[pick[0] % results.length];
+      await env.DB.prepare("UPDATE giveaways SET status = 'drawn', winner_id = ?, winner_name = ? WHERE id = ?")
+        .bind(winner.discord_id, winner.name, id).run();
+      return json({ ok: true, winner: winner.name, pool: results.length });
+    }
+  }
+
+  // --- events ---
+  if (path === "/api/admin/events" && method === "GET") return listEvents(env);
+
+  if (path === "/api/admin/events" && method === "POST") {
+    const b = await readJson(request);
+    const title = cleanText(b && b.title, 80);
+    const startsAt = isoOrNull(b && b.startsAt);
+    const endsAt = b && b.endsAt ? isoOrNull(b.endsAt) : null;
+    const link = httpsUrl(b && b.link);
+    if (!title || !startsAt) return json({ error: "Title and start time are required." }, 400);
+    if (link === null) return json({ error: "Link must start with https://" }, 400);
+    if (endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) return json({ error: "End time must be after the start." }, 400);
+    await env.DB.prepare(
+      "INSERT INTO events (title, description, game, host, link, starts_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).bind(title, cleanText(b.description, 400), cleanText(b.game, 60), cleanText(b.host, 60), link || "", startsAt, endsAt).run();
+    return json({ ok: true });
+  }
+
+  const eMatch = path.match(/^\/api\/admin\/events\/(\d{1,9})$/);
+  if (eMatch && method === "DELETE") {
+    await env.DB.prepare("DELETE FROM events WHERE id = ?").bind(Number(eMatch[1])).run();
+    return json({ ok: true });
+  }
+
+  // --- Creator of the Week ---
+  if (path === "/api/admin/featured" && method === "GET") {
+    const raw = await kvGet(env, "featured");
+    return json(raw ? safeParse(raw, {}) : {});
+  }
+
+  if (path === "/api/admin/featured" && method === "PUT") {
+    const b = (await readJson(request)) || {};
+    const slug = String(b.slug || "").toLowerCase();
+    if (!slug) {
+      await env.DB.prepare("DELETE FROM kv WHERE k = 'featured'").run();
+      return json({ ok: true });
+    }
+    const row = await env.DB.prepare("SELECT 1 FROM creators WHERE slug = ? AND has_role = 1").bind(slug).first();
+    if (!row) return json({ error: "Creator not found." }, 400);
+    await kvSet(env, "featured", JSON.stringify({ slug, note: cleanText(b.note, 280), since: new Date().toISOString() }), null);
+    return json({ ok: true });
+  }
+
+  return json({ error: "Not found" }, 404);
 }
