@@ -191,7 +191,7 @@ async function init() {
         const res = await fetch("/api/me");
         const me = await res.json();
         if (!me.signedIn) { show("stateSignedOut"); return; }
-        $("logoutButton").hidden = false;
+        
         if (!me.approved) {
             $("pendingName").textContent = (me.user.name || "CREATOR").toUpperCase();
             $("memberNote").hidden = !me.member;

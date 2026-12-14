@@ -68,3 +68,106 @@ const ToLB = {
         return URL.createObjectURL(new Blob([ics], { type: "text/calendar" }));
     },
 };
+
+ToLB.PLATFORMS = {
+    xbox: "Xbox", psn: "PlayStation", steam: "Steam", switch: "Nintendo Switch",
+    epic: "Epic Games", riot: "Riot ID", battlenet: "Battle.net", ea: "EA",
+};
+
+ToLB.memberAvatar = function (m, size) {
+    return ToLB.avatar({ name: m.name, avatar: m.avatar, live: false }, size);
+};
+
+// Add / Accept / Requested button for a member. onChange(newStatus) is optional.
+ToLB.connectButton = function (m, onChange) {
+    const wrap = ToLB.el("div", "connect-wrap");
+    const render = (status) => {
+        wrap.innerHTML = "";
+        m.connection = status;
+        if (status === "self") return;
+        if (status === "friends") {
+            wrap.appendChild(ToLB.link("/messages?with=" + encodeURIComponent(m.id), "button primary small-button", "💬 MESSAGE"));
+            return;
+        }
+        const label = { none: "+ ADD", requested: "REQUESTED", incoming: "✓ ACCEPT" }[status] || "+ ADD";
+        const btn = ToLB.el("button", "button " + (status === "requested" ? "secondary" : "primary") + " small-button", label);
+        btn.type = "button";
+        if (status === "requested") {
+            btn.title = "Click to cancel your request";
+        }
+        btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            const action = status === "requested" ? "remove" : status === "incoming" ? "accept" : "add";
+            try {
+                const r = await ToLB.send(`/api/friends/${encodeURIComponent(m.id)}/${action}`, "POST");
+                render(r.connection);
+                if (onChange) onChange(r.connection);
+                ToLB.refreshBadge();
+            } catch (e) {
+                btn.disabled = false;
+                btn.textContent = e.status === 401 ? "SIGN IN FIRST" : "ERROR";
+                btn.title = e.message;
+            }
+        });
+        wrap.appendChild(btn);
+    };
+    render(m.connection || "none");
+    return wrap;
+};
+
+/* ---------- account menu in the nav (every page) ---------- */
+
+ToLB.me = null;
+
+ToLB.refreshBadge = async function () {
+    const box = document.getElementById("navAccount");
+    let me;
+    try { me = await ToLB.get("/api/me/badge"); } catch (e) { return; }
+    ToLB.me = me;
+    document.dispatchEvent(new CustomEvent("tolb:me", { detail: me }));
+    if (!box || !me.signedIn) return;
+    if (box.querySelector(".account-menu:not([hidden])")) return; // don't close an open menu
+
+    const total = (me.unread || 0) + (me.requests || 0);
+    box.innerHTML = "";
+    const toggle = ToLB.el("button", "account-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-haspopup", "true");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.appendChild(ToLB.memberAvatar({ name: me.name, avatar: me.avatar }, "tiny"));
+    toggle.appendChild(ToLB.el("span", "account-name", me.name || "Account"));
+    if (total) toggle.appendChild(ToLB.el("span", "count-badge", String(total)));
+
+    const menu = ToLB.el("div", "account-menu");
+    menu.hidden = true;
+    const item = (href, text, count) => {
+        const a = ToLB.link(href, "", text);
+        if (count) a.appendChild(ToLB.el("span", "count-badge", String(count)));
+        menu.appendChild(a);
+    };
+    if (me.memberSlug) item("/member/" + encodeURIComponent(me.memberSlug), "👤 My profile");
+    item("/profile", "✏️ Edit profile");
+    if (me.memberSlug) item("/friends", "🤝 Friends", me.requests);
+    if (me.memberSlug) item("/messages", "💬 Messages", me.unread);
+    if (me.creatorSlug) item("/dashboard", "📡 My creator page");
+    if (me.admin) item("/admin", "🛠️ Admin");
+    item("/auth/logout", "↩ Sign out");
+
+    toggle.addEventListener("click", () => {
+        menu.hidden = !menu.hidden;
+        toggle.setAttribute("aria-expanded", String(!menu.hidden));
+    });
+    if (!box.dataset.wired) {
+        box.dataset.wired = "1";
+        document.addEventListener("click", (e) => {
+            const m = box.querySelector(".account-menu");
+            if (m && !box.contains(e.target)) m.hidden = true;
+        });
+    }
+    box.append(toggle, menu);
+};
+
+document.addEventListener("DOMContentLoaded", () => {
+    ToLB.refreshBadge();
+    setInterval(ToLB.refreshBadge, 60000);
+});

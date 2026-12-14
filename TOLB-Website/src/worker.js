@@ -32,6 +32,17 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT DEFAULT '',
     game TEXT DEFAULT '', host TEXT DEFAULT '', link TEXT DEFAULT '', starts_at TEXT NOT NULL, ends_at TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS members (discord_id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
+    avatar TEXT, bio TEXT DEFAULT '', games TEXT DEFAULT '', platforms TEXT DEFAULT '{}', looking_for TEXT DEFAULT '[]',
+    play_times TEXT DEFAULT '', links TEXT DEFAULT '[]', timezone TEXT DEFAULT '', hidden INTEGER NOT NULL DEFAULT 0,
+    last_seen TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS connections (a TEXT NOT NULL, b TEXT NOT NULL, requester TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (a, b))`,
+  `CREATE TABLE IF NOT EXISTS blocks (blocker TEXT NOT NULL, blocked TEXT NOT NULL, PRIMARY KEY (blocker, blocked))`,
+  `CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+    body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), read_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS messages_pair ON messages (sender, recipient, id)`,
+  `CREATE INDEX IF NOT EXISTS messages_unread ON messages (recipient, read_at)`,
   `CREATE TABLE IF NOT EXISTS live_minutes (discord_id TEXT NOT NULL, week_start TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (discord_id, week_start))`,
 ];
@@ -81,7 +92,14 @@ export default {
       if (path === "/api/featured" && request.method === "GET") return json(await featuredCreator(env));
       if (path === "/api/leaderboard" && request.method === "GET") return json(await leaderboard(env));
 
+      // members, friends, messages
+      if (path.startsWith("/api/members") || path.startsWith("/api/friends") || path.startsWith("/api/messages") ||
+          path === "/api/me/member" || path === "/api/me/badge") {
+        return memberRoutes(request, env, path, url);
+      }
+
       // admin tools
+      if (path.startsWith("/api/admin/members")) return adminMemberRoutes(request, env, path);
       if (path.startsWith("/api/admin/") && path !== "/api/admin/creators" && !/^\/api\/admin\/creators\//.test(path)) {
         return adminRoutes(request, env, path);
       }
@@ -90,6 +108,9 @@ export default {
       if (adminMatch && request.method === "PUT") return adminUpdate(request, env, adminMatch[1]);
 
       // ---- Creator pages ----
+      if (/^\/member\/[a-z0-9_-]{2,30}$/i.test(path)) {
+        return env.ASSETS.fetch(new Request(new URL("/member-profile.html", request.url)));
+      }
       const creatorMatch = path.match(/^\/creator\/([a-z0-9_-]{2,30})$/i);
       if (creatorMatch) {
         maybeRefreshLive(env, ctx);
@@ -278,6 +299,11 @@ async function discordCallback(request, env, url) {
     ).bind(user.id, slug, displayName.slice(0, 40), avatar).run();
   }
 
+  // Everyone in the ToLB Discord gets a member profile.
+  if (inGuild || hasRole) {
+    await ensureMember(env, { id: user.id, username: user.username, name: displayName, avatar });
+  }
+
   // Remember who they are even if not approved yet, so the dashboard can say so.
   await env.DB.prepare(
     "INSERT INTO kv (k, v, expires_at) VALUES (?, ?, NULL) ON CONFLICT(k) DO UPDATE SET v = excluded.v"
@@ -290,7 +316,7 @@ async function discordCallback(request, env, url) {
     .run();
   await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(Date.now()).run();
 
-  const headers = new Headers({ location: "/dashboard" });
+  const headers = new Headers({ location: hasRole ? "/dashboard" : "/profile" });
   headers.append("set-cookie", cookie(SESSION_COOKIE, token, SESSION_DAYS * 86400));
   headers.append("set-cookie", cookie(STATE_COOKIE, "", 0));
   return new Response(null, { status: 302, headers });
@@ -686,6 +712,7 @@ ${siteHeader()}
   ${videoHtml}
 </main>
 ${siteFooter()}
+<script src="/common.js"></script>
 </body>
 </html>`;
 
@@ -700,13 +727,14 @@ function siteHeader() {
         <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
         <div class="nav-links">
             <a href="/live">Live Now</a>
+            <a href="/members">Members</a>
             <a href="/#creators">Creators</a>
             <a href="/schedule">Schedule</a>
             <a href="/leaderboard">Leaderboard</a>
             <a href="/giveaways">Giveaways</a>
             <a href="/community">Community</a>
         </div>
-        <a href="/dashboard" class="nav-button">CREATOR LOGIN</a>
+        <div class="nav-account" id="navAccount"><a href="/auth/discord/login" class="nav-button">SIGN IN</a></div>
     </nav>
 </header>`;
 }
@@ -721,6 +749,7 @@ function siteFooter() {
         <div class="footer-col">
             <h4>EXPLORE</h4>
             <a href="/live">Live Now</a>
+            <a href="/members">Members</a>
             <a href="/#creators">Creators</a>
             <a href="/schedule">Schedule</a>
             <a href="/leaderboard">Leaderboard</a>
@@ -733,8 +762,9 @@ function siteFooter() {
             <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">Discord</a>
         </div>
         <div class="footer-col">
-            <h4>CREATORS</h4>
-            <a href="/dashboard">Creator Login</a>
+            <h4>YOU</h4>
+            <a href="/dashboard">My Profile</a>
+            <a href="/messages">Messages</a>
             <a href="/#apply">Apply to Join</a>
             <a href="/community#charter">The ToLB Charter</a>
         </div>
@@ -1115,5 +1145,335 @@ async function adminRoutes(request, env, path) {
     return json({ ok: true });
   }
 
+  return json({ error: "Not found" }, 404);
+}
+
+/* =========================================================
+   MEMBERS: profiles, directory, friends ("Add"), messages
+   Profiles and messages are visible to signed-in ToLB members only.
+========================================================= */
+
+const PLATFORM_KEYS = ["xbox", "psn", "steam", "switch", "epic", "riot", "battlenet", "ea"];
+const LOOKING_FOR = ["Duo partner", "Squad", "Chill games", "Competitive", "Co-op", "Stream buddies", "Collabs", "Raids & shoutouts", "Just vibing"];
+
+async function uniqueMemberSlug(env, base) {
+  let slug = String(base || "member").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 24);
+  if (slug.length < 2) slug = "member";
+  let candidate = slug;
+  for (let i = 2; i < 1000; i++) {
+    const taken = await env.DB.prepare("SELECT 1 FROM members WHERE slug = ?").bind(candidate).first();
+    if (!taken) return candidate;
+    candidate = `${slug}${i}`;
+  }
+  return `${slug}-${randomToken(3)}`;
+}
+
+async function ensureMember(env, u) {
+  const existing = await env.DB.prepare("SELECT discord_id FROM members WHERE discord_id = ?").bind(u.id).first();
+  if (existing) {
+    await env.DB.prepare("UPDATE members SET avatar = ?, last_seen = datetime('now') WHERE discord_id = ?").bind(u.avatar, u.id).run();
+    return;
+  }
+  const slug = await uniqueMemberSlug(env, u.username || u.name);
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO members (discord_id, slug, display_name, avatar, last_seen) VALUES (?, ?, ?, ?, datetime('now'))"
+  ).bind(u.id, slug, String(u.name || u.username || "Member").slice(0, 40), u.avatar).run();
+}
+
+// Who is asking, and are they allowed to use member features?
+async function memberContext(request, env) {
+  const session = await getSession(request, env);
+  if (!session) return { session: null, member: null };
+  let member = await env.DB.prepare("SELECT * FROM members WHERE discord_id = ?").bind(session.discordId).first();
+  if (!member) {
+    // creators/admins who signed in before member profiles existed
+    const info = await userInfo(env, session.discordId);
+    const creator = await env.DB.prepare("SELECT has_role FROM creators WHERE discord_id = ?").bind(session.discordId).first();
+    if (info.inGuild || (creator && creator.has_role) || isAdmin(env, session.discordId)) {
+      await ensureMember(env, { id: session.discordId, name: info.name, username: info.name, avatar: info.avatar || null });
+      member = await env.DB.prepare("SELECT * FROM members WHERE discord_id = ?").bind(session.discordId).first();
+    }
+  }
+  return { session, member };
+}
+
+function pairKey(x, y) {
+  return x < y ? [x, y] : [y, x];
+}
+
+async function connectionStatus(env, me, other) {
+  if (me === other) return "self";
+  const [a, b] = pairKey(me, other);
+  const c = await env.DB.prepare("SELECT requester, status FROM connections WHERE a = ? AND b = ?").bind(a, b).first();
+  if (!c) return "none";
+  if (c.status === "accepted") return "friends";
+  return c.requester === me ? "requested" : "incoming";
+}
+
+async function isBlocked(env, x, y) {
+  const r = await env.DB.prepare(
+    "SELECT 1 FROM blocks WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?)"
+  ).bind(x, y, y, x).first();
+  return !!r;
+}
+
+function memberPublic(row, extra = {}) {
+  return {
+    id: row.discord_id,
+    slug: row.slug,
+    name: row.display_name,
+    avatar: row.avatar || "",
+    bio: row.bio || "",
+    games: row.games || "",
+    platforms: safeParse(row.platforms, {}),
+    lookingFor: safeParse(row.looking_for, []),
+    playTimes: row.play_times || "",
+    links: safeParse(row.links, []),
+    timezone: row.timezone || "",
+    ...extra,
+  };
+}
+
+async function memberRoutes(request, env, path, url) {
+  const method = request.method;
+  if (method !== "GET" && !sameOrigin(request, env)) return json({ error: "Bad origin" }, 403);
+  const { session, member } = await memberContext(request, env);
+
+  // small badge for the nav: works for anyone signed in
+  if (path === "/api/me/badge") {
+    if (!session) return json({ signedIn: false });
+    const info = await userInfo(env, session.discordId);
+    const creator = await env.DB.prepare("SELECT slug, has_role FROM creators WHERE discord_id = ?").bind(session.discordId).first();
+    let unread = 0, requests = 0;
+    if (member) {
+      unread = (await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE recipient = ? AND read_at IS NULL").bind(session.discordId).first()).n;
+      requests = (await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM connections WHERE (a = ? OR b = ?) AND status = 'pending' AND requester != ?"
+      ).bind(session.discordId, session.discordId, session.discordId).first()).n;
+      await env.DB.prepare("UPDATE members SET last_seen = datetime('now') WHERE discord_id = ?").bind(session.discordId).run();
+    }
+    return json({
+      signedIn: true,
+      name: (member && member.display_name) || info.name || "",
+      avatar: (member && member.avatar) || info.avatar || "",
+      memberSlug: member ? member.slug : null,
+      creatorSlug: creator && creator.has_role ? creator.slug : null,
+      admin: isAdmin(env, session.discordId),
+      unread,
+      requests,
+    });
+  }
+
+  if (!session) return json({ error: "Sign in with Discord first." }, 401);
+  if (!member) return json({ error: "Member features are for people in the ToLB Discord. Join, then sign in again." }, 403);
+  if (member.hidden) return json({ error: "Your member profile has been paused by a ToLB admin." }, 403);
+  const me = session.discordId;
+
+  /* ----- my profile ----- */
+  if (path === "/api/me/member" && method === "GET") {
+    return json({ ...memberPublic(member), options: { platforms: PLATFORM_KEYS, lookingFor: LOOKING_FOR } });
+  }
+
+  if (path === "/api/me/member" && method === "PUT") {
+    const b = (await readJson(request)) || {};
+    const errors = [];
+    const slug = String(b.slug || "").trim().toLowerCase();
+    if (!/^[a-z0-9_-]{2,30}$/.test(slug)) errors.push("Profile address can use 2-30 letters, numbers, - or _.");
+    else if (slug !== member.slug) {
+      const taken = await env.DB.prepare("SELECT 1 FROM members WHERE slug = ? AND discord_id != ?").bind(slug, me).first();
+      if (taken) errors.push("That profile address is taken.");
+    }
+    const name = cleanText(b.name, 40);
+    if (!name) errors.push("Name is required.");
+    const platforms = {};
+    if (b.platforms && typeof b.platforms === "object") {
+      for (const k of PLATFORM_KEYS) {
+        const v = cleanText(b.platforms[k], 40);
+        if (v) platforms[k] = v;
+      }
+    }
+    const looking = Array.isArray(b.lookingFor) ? b.lookingFor.filter((x) => LOOKING_FOR.includes(x)).slice(0, 9) : [];
+    const links = [];
+    if (Array.isArray(b.links)) {
+      for (const l of b.links.slice(0, 8)) {
+        const label = cleanText(l && l.label, 24);
+        const link = httpsUrl(l && l.url);
+        if (!label && !link) continue;
+        if (!label || !link) { errors.push("Each link needs a name and an https:// address."); break; }
+        links.push({ label, url: link });
+      }
+    }
+    const tz = String(b.timezone || "");
+    if (tz && !validTimezone(tz)) errors.push("Unknown time zone.");
+    if (errors.length) return json({ error: errors.join(" ") }, 400);
+
+    await env.DB.prepare(
+      `UPDATE members SET slug = ?, display_name = ?, bio = ?, games = ?, platforms = ?, looking_for = ?,
+         play_times = ?, links = ?, timezone = ?, updated_at = datetime('now') WHERE discord_id = ?`
+    ).bind(slug, name, cleanText(b.bio, 400), cleanText(b.games, 150), JSON.stringify(platforms), JSON.stringify(looking),
+      cleanText(b.playTimes, 80), JSON.stringify(links), tz, me).run();
+    const updated = await env.DB.prepare("SELECT * FROM members WHERE discord_id = ?").bind(me).first();
+    return json({ ok: true, member: memberPublic(updated) });
+  }
+
+  /* ----- directory ----- */
+  if (path === "/api/members" && method === "GET") {
+    const { results } = await env.DB.prepare(
+      `SELECT m.*, c.status AS cstatus, c.requester AS crequester FROM members m
+         LEFT JOIN connections c ON (c.a = MIN(m.discord_id, ?) AND c.b = MAX(m.discord_id, ?))
+        WHERE m.hidden = 0
+          AND m.discord_id NOT IN (SELECT blocked FROM blocks WHERE blocker = ?)
+          AND m.discord_id NOT IN (SELECT blocker FROM blocks WHERE blocked = ?)
+        ORDER BY (m.discord_id = ?) DESC, m.last_seen DESC LIMIT 300`
+    ).bind(me, me, me, me, me).all();
+    const creatorIds = new Set((await env.DB.prepare("SELECT discord_id FROM creators WHERE has_role = 1 AND hidden = 0").all()).results.map((r) => r.discord_id));
+    return json(results.map((r) => memberPublic(r, {
+      isCreator: creatorIds.has(r.discord_id),
+      connection: r.discord_id === me ? "self" : !r.cstatus ? "none" : r.cstatus === "accepted" ? "friends" : r.crequester === me ? "requested" : "incoming",
+    })));
+  }
+
+  const profileMatch = path.match(/^\/api\/members\/([a-z0-9_-]{2,30})$/i);
+  if (profileMatch && method === "GET") {
+    const row = await env.DB.prepare("SELECT * FROM members WHERE slug = ? AND hidden = 0").bind(profileMatch[1].toLowerCase()).first();
+    if (!row || (row.discord_id !== me && await isBlocked(env, me, row.discord_id))) return json({ error: "Member not found." }, 404);
+    const creator = await env.DB.prepare("SELECT slug FROM creators WHERE discord_id = ? AND has_role = 1 AND hidden = 0").bind(row.discord_id).first();
+    const friends = (await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM connections WHERE (a = ? OR b = ?) AND status = 'accepted'"
+    ).bind(row.discord_id, row.discord_id).first()).n;
+    return json(memberPublic(row, {
+      connection: await connectionStatus(env, me, row.discord_id),
+      creatorSlug: creator ? creator.slug : null,
+      friendCount: friends,
+      discordUrl: `https://discord.com/users/${row.discord_id}`,
+      memberSince: row.created_at,
+    }));
+  }
+
+  /* ----- friends ----- */
+  if (path === "/api/friends" && method === "GET") {
+    const { results } = await env.DB.prepare(
+      `SELECT c.status, c.requester, m.* FROM connections c
+         JOIN members m ON m.discord_id = CASE WHEN c.a = ? THEN c.b ELSE c.a END
+        WHERE (c.a = ? OR c.b = ?) AND m.hidden = 0 ORDER BY m.display_name COLLATE NOCASE`
+    ).bind(me, me, me).all();
+    const shape = (r) => memberPublic(r);
+    return json({
+      friends: results.filter((r) => r.status === "accepted").map(shape),
+      incoming: results.filter((r) => r.status === "pending" && r.requester !== me).map(shape),
+      outgoing: results.filter((r) => r.status === "pending" && r.requester === me).map(shape),
+    });
+  }
+
+  const fMatch = path.match(/^\/api\/friends\/(\d{5,25})\/(add|accept|remove|block)$/);
+  if (fMatch && method === "POST") {
+    const other = fMatch[1];
+    const action = fMatch[2];
+    if (other === me) return json({ error: "That's you!" }, 400);
+    const target = await env.DB.prepare("SELECT discord_id, hidden FROM members WHERE discord_id = ?").bind(other).first();
+    if (!target) return json({ error: "Member not found." }, 404);
+    const [a, b] = pairKey(me, other);
+    const status = await connectionStatus(env, me, other);
+
+    if (action === "add") {
+      if (target.hidden || await isBlocked(env, me, other)) return json({ error: "You can't add this member." }, 403);
+      if (status === "incoming") {
+        await env.DB.prepare("UPDATE connections SET status = 'accepted' WHERE a = ? AND b = ?").bind(a, b).run();
+        return json({ ok: true, connection: "friends" });
+      }
+      if (status !== "none") return json({ ok: true, connection: status });
+      const pending = (await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM connections WHERE requester = ? AND status = 'pending'"
+      ).bind(me).first()).n;
+      if (pending >= 50) return json({ error: "You have a lot of pending requests. Wait for some to be answered." }, 429);
+      await env.DB.prepare("INSERT INTO connections (a, b, requester) VALUES (?, ?, ?)").bind(a, b, me).run();
+      return json({ ok: true, connection: "requested" });
+    }
+    if (action === "accept") {
+      if (status !== "incoming") return json({ error: "No request to accept." }, 400);
+      await env.DB.prepare("UPDATE connections SET status = 'accepted' WHERE a = ? AND b = ?").bind(a, b).run();
+      return json({ ok: true, connection: "friends" });
+    }
+    if (action === "remove") {
+      await env.DB.prepare("DELETE FROM connections WHERE a = ? AND b = ?").bind(a, b).run();
+      return json({ ok: true, connection: "none" });
+    }
+    if (action === "block") {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM connections WHERE a = ? AND b = ?").bind(a, b),
+        env.DB.prepare("INSERT OR IGNORE INTO blocks (blocker, blocked) VALUES (?, ?)").bind(me, other),
+      ]);
+      return json({ ok: true, connection: "blocked" });
+    }
+  }
+
+  /* ----- messages (friends only) ----- */
+  if (path === "/api/messages" && method === "GET") {
+    const { results } = await env.DB.prepare(
+      `SELECT m.*,
+         (SELECT body FROM messages x WHERE (x.sender = ? AND x.recipient = m.discord_id) OR (x.sender = m.discord_id AND x.recipient = ?) ORDER BY x.id DESC LIMIT 1) AS last_body,
+         (SELECT created_at FROM messages x WHERE (x.sender = ? AND x.recipient = m.discord_id) OR (x.sender = m.discord_id AND x.recipient = ?) ORDER BY x.id DESC LIMIT 1) AS last_at,
+         (SELECT COUNT(*) FROM messages x WHERE x.sender = m.discord_id AND x.recipient = ? AND x.read_at IS NULL) AS unread
+       FROM connections c JOIN members m ON m.discord_id = CASE WHEN c.a = ? THEN c.b ELSE c.a END
+      WHERE (c.a = ? OR c.b = ?) AND c.status = 'accepted' AND m.hidden = 0
+      ORDER BY last_at IS NULL, last_at DESC, m.display_name COLLATE NOCASE`
+    ).bind(me, me, me, me, me, me, me, me).all();
+    return json(results.map((r) => memberPublic(r, { lastMessage: r.last_body || "", lastAt: r.last_at, unread: r.unread })));
+  }
+
+  const mMatch = path.match(/^\/api\/messages\/(\d{5,25})$/);
+  if (mMatch) {
+    const other = mMatch[1];
+    if (await connectionStatus(env, me, other) !== "friends") return json({ error: "You can only message friends." }, 403);
+
+    if (method === "GET") {
+      const after = Math.max(0, Number(url.searchParams.get("after")) || 0);
+      const { results } = await env.DB.prepare(
+        `SELECT id, sender, body, created_at FROM messages
+          WHERE ((sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)) AND id > ?
+          ORDER BY id DESC LIMIT 100`
+      ).bind(me, other, other, me, after).all();
+      await env.DB.prepare("UPDATE messages SET read_at = datetime('now') WHERE sender = ? AND recipient = ? AND read_at IS NULL")
+        .bind(other, me).run();
+      return json(results.reverse().map((r) => ({ id: r.id, mine: r.sender === me, body: r.body, at: r.created_at })));
+    }
+
+    if (method === "POST") {
+      const b = (await readJson(request)) || {};
+      const body = cleanText(b.body, 1000);
+      if (!body) return json({ error: "Message is empty." }, 400);
+      const recent = (await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM messages WHERE sender = ? AND created_at > datetime('now', '-60 seconds')"
+      ).bind(me).first()).n;
+      if (recent >= 20) return json({ error: "Slow down a little! Try again in a minute." }, 429);
+      const r = await env.DB.prepare("INSERT INTO messages (sender, recipient, body) VALUES (?, ?, ?)").bind(me, other, body).run();
+      return json({ ok: true, id: r.meta.last_row_id });
+    }
+  }
+
+  return json({ error: "Not found" }, 404);
+}
+
+/* ---------- admin: members ---------- */
+
+async function adminMemberRoutes(request, env, path) {
+  const session = await requireAdmin(request, env);
+  if (!session) return json({ error: "Not allowed" }, 403);
+  if (request.method !== "GET" && !sameOrigin(request, env)) return json({ error: "Bad origin" }, 403);
+
+  if (path === "/api/admin/members" && request.method === "GET") {
+    const { results } = await env.DB.prepare(
+      "SELECT discord_id, slug, display_name, games, hidden, last_seen, created_at FROM members ORDER BY created_at DESC LIMIT 500"
+    ).all();
+    return json(results.map((r) => ({ id: r.discord_id, slug: r.slug, name: r.display_name, games: r.games, hidden: !!r.hidden, lastSeen: r.last_seen })));
+  }
+
+  const m = path.match(/^\/api\/admin\/members\/(\d{5,25})$/);
+  if (m && request.method === "PUT") {
+    const b = (await readJson(request)) || {};
+    if (typeof b.hidden !== "boolean") return json({ error: "Invalid data" }, 400);
+    await env.DB.prepare("UPDATE members SET hidden = ? WHERE discord_id = ?").bind(b.hidden ? 1 : 0, m[1]).run();
+    return json({ ok: true });
+  }
   return json({ error: "Not found" }, 404);
 }

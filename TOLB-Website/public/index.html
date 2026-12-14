@@ -1,11 +1,10 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ToLB | Top of the Leaderboard</title>
-    <meta name="description" content="Your stream. Your community. Your leaderboard. Join TOLB and grow with a community built by gamers, for gamers.">
+    <meta name="description" content="Your stream. Your community. Your leaderboard. Join ToLB and grow with a community built by gamers, for gamers.">
     <link rel="icon" href="/favicon.ico">
     <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
     <link rel="stylesheet" href="/fonts/fonts.css">
@@ -18,13 +17,14 @@
         <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
         <div class="nav-links">
             <a href="/live">Live Now</a>
+            <a href="/members">Members</a>
             <a href="/#creators">Creators</a>
             <a href="/schedule">Schedule</a>
             <a href="/leaderboard">Leaderboard</a>
             <a href="/giveaways">Giveaways</a>
             <a href="/community">Community</a>
         </div>
-        <a href="/dashboard" class="nav-button">CREATOR LOGIN</a>
+        <div class="nav-account" id="navAccount"><a href="/auth/discord/login" class="nav-button">SIGN IN</a></div>
     </nav>
 </header>
 
@@ -32,62 +32,43 @@
     <section class="hero" id="home">
         <div class="hero-content">
             <span class="eyebrow">WELCOME TO TOLB</span>
-
             <h1>
                 YOUR STREAM.<br>
                 <span>YOUR COMMUNITY.</span><br>
                 <strong>YOUR LEADERBOARD.</strong>
             </h1>
-
             <p class="hero-tagline">Creators. Community. Growth. <span>Together.</span></p>
-
-            <p>
-                A community built by gamers, for gamers.
-                Connect with creators, grow your audience,
-                and discover new opportunities.
-            </p>
-
+            <p>A community built by gamers, for gamers. Connect with creators, find people to play with, grow your audience and discover new opportunities.</p>
             <div class="hero-buttons">
-                <a href="#discord" class="button primary">
-                    JOIN THE COMMUNITY
-                </a>
-                <a href="/community" class="button secondary">
-                    DISCOVER TOLB
-                </a>
+                <a href="/auth/discord/login" class="button primary">JOIN WITH DISCORD</a>
+                <a href="/community" class="button secondary">DISCOVER TOLB</a>
             </div>
         </div>
-
         <div class="hero-decoration">
             <img class="hero-emblem" src="/img/logo.webp" alt="ToLB, Top of the Leaderboard" width="640" height="640">
         </div>
     </section>
 
-    <section class="features" id="community">
-        <span id="promotions"></span><span id="giveaways"></span>
+    <section class="happening" id="happening" hidden>
         <div class="section-heading">
-            <span class="eyebrow">WHAT WE OFFER</span>
+            <span class="eyebrow">HAPPENING ON TOLB</span>
+            <h2>WHAT'S <span>ON</span> RIGHT NOW.</h2>
+        </div>
+        <div class="happening-grid" id="happeningGrid"></div>
+    </section>
+
+    <section class="features" id="explore">
+        <div class="section-heading">
+            <span class="eyebrow">EXPLORE TOLB</span>
             <h2>MORE THAN JUST GAMING.</h2>
             <p>Build connections. Support creators. Grow together.</p>
         </div>
-
         <div class="feature-grid">
-            <a class="feature-card" href="/community">
-                <span class="feature-icon">🎮</span>
-                <h3>COMMUNITY</h3>
-                <p>Meet gamers and streamers who want to grow together, and read the ToLB Charter.</p>
-                <span class="card-cta">EXPLORE →</span>
-            </a>
-            <a class="feature-card" href="/promotions">
-                <span class="feature-icon">📡</span>
-                <h3>STREAMER PROMOTION</h3>
-                <p>Creator of the Week, shoutouts and getting your stream in front of new viewers.</p>
-                <span class="card-cta">EXPLORE →</span>
-            </a>
-            <a class="feature-card" href="/giveaways">
-                <span class="feature-icon">🎁</span>
-                <h3>GIVEAWAYS</h3>
-                <p>Enter community giveaways with one click using your Discord account.</p>
-                <span class="card-cta">EXPLORE →</span>
+            <a class="feature-card" href="/members">
+                <span class="feature-icon">🤝</span>
+                <h3>MEMBERS</h3>
+                <p>Find gamers who play what you play. Add them and chat.</p>
+                <span class="card-cta">MEET MEMBERS →</span>
             </a>
             <a class="feature-card" href="/live">
                 <span class="feature-icon">🔴</span>
@@ -98,97 +79,29 @@
             <a class="feature-card" href="/schedule">
                 <span class="feature-icon">📅</span>
                 <h3>SCHEDULE</h3>
-                <p>Every creator's weekly streams and community events, in your own time zone.</p>
-                <span class="card-cta">EXPLORE →</span>
+                <p>Every creator's streams and community events, in your time zone.</p>
+                <span class="card-cta">SEE SCHEDULE →</span>
             </a>
             <a class="feature-card" href="/leaderboard">
                 <span class="feature-icon">🏆</span>
                 <h3>LEADERBOARD</h3>
-                <p>Top of the Leaderboard: creators ranked by hours streamed this week.</p>
-                <span class="card-cta">EXPLORE →</span>
+                <p>Top of the Leaderboard: creators ranked by hours streamed.</p>
+                <span class="card-cta">SEE RANKINGS →</span>
+            </a>
+            <a class="feature-card" href="/giveaways">
+                <span class="feature-icon">🎁</span>
+                <h3>GIVEAWAYS</h3>
+                <p>Enter community giveaways with one click using Discord.</p>
+                <span class="card-cta">ENTER →</span>
+            </a>
+            <a class="feature-card" href="/promotions">
+                <span class="feature-icon">📡</span>
+                <h3>PROMOTIONS</h3>
+                <p>Creator of the Week and how ToLB gets your stream seen.</p>
+                <span class="card-cta">LEARN MORE →</span>
             </a>
         </div>
     </section>
-<!-- TOLB DISCORD COMMUNITY -->
-<section class="discord-section" id="discord">
-
-    <div class="brand-banner">
-        <img src="/img/banner.webp" alt="ToLB, Top of the Leaderboard. Your stream. Your community. Your leaderboard." loading="lazy" width="1672" height="497">
-    </div>
-
-    <div class="discord-content">
-
-        <span class="eyebrow">THE TOLB COMMUNITY</span>
-
-        <h2>
-            FIND YOUR <span>PEOPLE.</span>
-            BUILD YOUR <strong>LEGACY.</strong>
-        </h2>
-
-        <p>
-            More than a Discord server. A place for gamers,
-            streamers and creators to connect, collaborate
-            and grow together.
-        </p>
-
-        <a href="https://discord.gg/yWeCz85xPZ" target="_blank"
-           rel="noopener noreferrer" class="button discord-button">
-            JOIN OUR DISCORD
-        </a>
-
-    </div>
-
-    <div class="discord-categories">
-
-        <a class="discord-card" href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">
-            <span>👋</span>
-            <h3>START HERE</h3>
-            <p>Get started, meet the community and learn the rules.</p>
-        </a>
-
-        <a class="discord-card" href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">
-            <span>💬</span>
-            <h3>COMMUNITY</h3>
-            <p>Chat, connect and build friendships with other gamers.</p>
-        </a>
-
-        <a class="discord-card" href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">
-            <span>📡</span>
-            <h3>CREATOR HUB</h3>
-            <p>Promote streams, share showcases, collaborate and learn.</p>
-        </a>
-
-        <a class="discord-card" href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">
-            <span>🎮</span>
-            <h3>LOOKING FOR GROUP</h3>
-            <p>Find teammates and discover people to play with.</p>
-        </a>
-
-        <a class="discord-card" href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">
-            <span>🎙️</span>
-            <h3>VOICE CHANNELS</h3>
-            <p>Hang out, communicate and play together.</p>
-        </a>
-
-        <a class="discord-card" href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">
-            <span>🏆</span>
-            <h3>GAME ROOMS</h3>
-            <p>Find your favorite games and connect with their players.</p>
-        </a>
-
-    </div>
-
-</section>
-<!-- HAPPENING ON TOLB -->
-<section class="happening" id="happening" hidden>
-    <div class="section-heading">
-        <span class="eyebrow">HAPPENING ON TOLB</span>
-        <h2>WHAT'S <span>ON</span> RIGHT NOW.</h2>
-    </div>
-    <div class="happening-grid" id="happeningGrid"></div>
-</section>
-
-<!-- TOLB CREATOR DIRECTORY -->
 
 <section class="creators-section" id="creators">
 
@@ -243,18 +156,19 @@
     </div>
 
 </section>
-    <section class="about" id="about">
-        <span class="eyebrow">THE TOLB MISSION</span>
-        <h2>WE RISE <span>TOGETHER.</span></h2>
-        <span class="brush">Creators. Community. Growth. Together.</span>
-        <p>
-            TOLB exists to bring gamers and streamers together.
-            We believe that growing a community should never
-            be something you have to do alone.
-        </p>
-        <div class="hero-buttons center-buttons">
-            <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer" class="button primary">BECOME PART OF TOLB</a>
-            <a href="/community" class="button secondary">READ THE CHARTER</a>
+
+    <section class="discord-section" id="discord">
+        <div class="brand-banner">
+            <img src="/img/banner.webp" alt="ToLB, Top of the Leaderboard. Your stream. Your community. Your leaderboard." loading="lazy" width="1672" height="497">
+        </div>
+        <div class="discord-content">
+            <span class="eyebrow">JOIN THE FAMILY</span>
+            <h2>FIND YOUR <span>PEOPLE.</span> BUILD YOUR <strong>LEGACY.</strong></h2>
+            <p>More than a Discord server. A human-first place for gamers, streamers and creators to connect, collaborate and grow together.</p>
+            <div class="hero-buttons center-buttons">
+                <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer" class="button discord-button">JOIN OUR DISCORD</a>
+                <a href="/community#charter" class="button secondary">READ THE CHARTER</a>
+            </div>
         </div>
     </section>
 </main>
@@ -268,6 +182,7 @@
         <div class="footer-col">
             <h4>EXPLORE</h4>
             <a href="/live">Live Now</a>
+            <a href="/members">Members</a>
             <a href="/#creators">Creators</a>
             <a href="/schedule">Schedule</a>
             <a href="/leaderboard">Leaderboard</a>
@@ -280,8 +195,9 @@
             <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">Discord</a>
         </div>
         <div class="footer-col">
-            <h4>CREATORS</h4>
-            <a href="/dashboard">Creator Login</a>
+            <h4>YOU</h4>
+            <a href="/profile">My Profile</a>
+            <a href="/messages">Messages</a>
             <a href="/#apply">Apply to Join</a>
             <a href="/community#charter">The ToLB Charter</a>
         </div>

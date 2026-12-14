@@ -1,4 +1,4 @@
-/* ToLB admin: creators, Creator of the Week, giveaways, events. */
+/* ToLB admin: creators, Creator of the Week, giveaways, events, members. */
 const el = ToLB.el;
 const $ = (id) => document.getElementById(id);
 
@@ -182,6 +182,32 @@ wireForm($("eventForm"), async (fd) => {
     loadEvents();
 });
 
+/* ---------- members ---------- */
+
+async function loadMembers() {
+    const body = $("memberBody");
+    const list = await ToLB.get("/api/admin/members");
+    if (!list.length) { messageRow(body, "No members yet. They appear here after signing in.", 5); return; }
+    body.innerHTML = "";
+    list.forEach(m => {
+        const tr = el("tr");
+        tr.appendChild(cell(m.name));
+        tr.appendChild(cell(m.games || "—"));
+        tr.appendChild(cell(m.lastSeen ? new Date(m.lastSeen.replace(" ", "T") + "Z").toLocaleDateString() : "—"));
+        const pageTd = cell();
+        if (!m.hidden) pageTd.appendChild(ToLB.link("/member/" + encodeURIComponent(m.slug), "text-link", "/member/" + m.slug, true));
+        else { pageTd.textContent = "Hidden"; pageTd.className = "warn"; }
+        tr.appendChild(pageTd);
+        const act = cell();
+        act.appendChild(actionButton(m.hidden ? "SHOW" : "HIDE", async () => {
+            await ToLB.send("/api/admin/members/" + encodeURIComponent(m.id), "PUT", { hidden: !m.hidden });
+            loadMembers();
+        }));
+        tr.appendChild(act);
+        body.appendChild(tr);
+    });
+}
+
 /* ---------- start ---------- */
 
 (async function () {
@@ -194,4 +220,5 @@ wireForm($("eventForm"), async (fd) => {
     }
     loadGiveaways().catch(() => {});
     loadEvents().catch(() => {});
+    loadMembers().catch(() => {});
 })();

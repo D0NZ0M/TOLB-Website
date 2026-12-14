@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Profile | ToLB</title>
+    <meta name="robots" content="noindex">
+    <link rel="icon" href="/favicon.ico">
+    <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+    <link rel="stylesheet" href="/fonts/fonts.css">
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header>
+    <nav class="navbar">
+        <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
+        <div class="nav-links">
+            <a href="/live">Live Now</a>
+            <a href="/members">Members</a>
+            <a href="/#creators">Creators</a>
+            <a href="/schedule">Schedule</a>
+            <a href="/leaderboard">Leaderboard</a>
+            <a href="/giveaways">Giveaways</a>
+            <a href="/community">Community</a>
+        </div>
+        <div class="nav-account" id="navAccount"><a href="/auth/discord/login" class="nav-button">SIGN IN</a></div>
+    </nav>
+</header>
+
+<main class="dash">
+    <section class="dash-card center" id="gate" hidden>
+        <img class="dash-emblem" src="/img/logo.webp" alt="" width="130" height="130">
+        <h2 id="gateTitle">MEMBERS ONLY</h2>
+        <p class="muted" id="gateText">Member profiles are only visible to people in the ToLB Discord. Sign in with Discord to see who's here.</p>
+        <div class="hero-buttons center-buttons">
+            <a class="button discord-button" href="/auth/discord/login">SIGN IN WITH DISCORD</a>
+            <a class="button secondary" href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">JOIN THE DISCORD</a>
+        </div>
+    </section>
+    <form id="profileForm" hidden novalidate>
+        <div class="dash-top">
+            <div>
+                <span class="eyebrow">MY MEMBER PROFILE</span>
+                <h1>SHOW THE <span>COMMUNITY</span> WHO YOU ARE</h1>
+            </div>
+            <div class="dash-top-buttons">
+                <a class="button secondary" id="viewProfile" href="#">VIEW MY PROFILE</a>
+            </div>
+        </div>
+        <p class="creator-note-box" id="creatorNote" hidden>📡 You're a ToLB creator. Your stream page (schedule, Twitch, featured video) is edited separately: <a class="text-link" href="/dashboard">open my creator page</a>.</p>
+
+        <section class="dash-card">
+            <h2>ABOUT YOU</h2>
+            <div class="form-grid">
+                <label>Name
+                    <input name="name" maxlength="40" required>
+                </label>
+                <label>Profile address
+                    <div class="prefix-input"><span>tolb.stream/member/</span><input name="slug" maxlength="30" required></div>
+                </label>
+                <label class="span-2">Short bio <span class="hint" id="bioCount">0/400</span>
+                    <textarea name="bio" maxlength="400" rows="3" placeholder="What you play, how you play, what you're about."></textarea>
+                </label>
+                <label>Games you play
+                    <input name="games" maxlength="150" placeholder="Warzone, GTA Online, Minecraft">
+                </label>
+                <label>When you usually play
+                    <input name="playTimes" maxlength="80" placeholder="Weeknights after 8 PM, weekends">
+                </label>
+                <label>Time zone
+                    <select name="timezone" id="tz"></select>
+                </label>
+            </div>
+        </section>
+
+        <section class="dash-card">
+            <h2>LOOKING FOR</h2>
+            <div class="chip-picker" id="lookingFor"></div>
+        </section>
+
+        <section class="dash-card">
+            <h2>GAMERTAGS</h2>
+            <p class="muted small">Fill in the ones you use so people can add you in-game.</p>
+            <div class="form-grid" id="platformFields"></div>
+        </section>
+
+        <section class="dash-card">
+            <h2>YOUR LINKS</h2>
+            <p class="muted small">Twitch, YouTube, TikTok, Kick, X, Instagram, anything. Up to 8.</p>
+            <div id="linkList" class="social-list"></div>
+            <button type="button" class="button secondary small-button" id="addLink">+ ADD LINK</button>
+        </section>
+
+        <div class="save-bar">
+            <p class="form-error" id="saveError" hidden></p>
+            <p class="form-ok" id="saveOk" hidden>Saved!</p>
+            <button type="submit" class="button primary" id="saveButton">SAVE PROFILE</button>
+        </div>
+    </form>
+</main>
+
+<footer>
+    <div class="footer-grid">
+        <div class="footer-brand">
+            <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
+            <p>YOUR STREAM. YOUR COMMUNITY. YOUR LEADERBOARD.</p>
+        </div>
+        <div class="footer-col">
+            <h4>EXPLORE</h4>
+            <a href="/live">Live Now</a>
+            <a href="/members">Members</a>
+            <a href="/#creators">Creators</a>
+            <a href="/schedule">Schedule</a>
+            <a href="/leaderboard">Leaderboard</a>
+        </div>
+        <div class="footer-col">
+            <h4>COMMUNITY</h4>
+            <a href="/community">About ToLB</a>
+            <a href="/promotions">Promotions</a>
+            <a href="/giveaways">Giveaways</a>
+            <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">Discord</a>
+        </div>
+        <div class="footer-col">
+            <h4>YOU</h4>
+            <a href="/profile">My Profile</a>
+            <a href="/messages">Messages</a>
+            <a href="/#apply">Apply to Join</a>
+            <a href="/community#charter">The ToLB Charter</a>
+        </div>
+    </div>
+    <p class="copyright">© 2026 ToLB. Free from ads, surveillance and algorithmic manipulation.</p>
+</footer>
+
+<script src="/common.js"></script>
+<script src="/members-shared.js"></script>
+<script src="/profile.js"></script>
+</body>
+</html>
