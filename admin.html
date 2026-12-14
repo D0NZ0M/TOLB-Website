@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin | ToLB</title>
+    <meta property="og:site_name" content="ToLB">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Admin | ToLB">
+    <meta property="og:description" content="Your stream. Your community. Your leaderboard.">
+    <meta property="og:url" content="https://tolb.stream/admin">
+    <meta property="og:image" content="https://tolb.stream/img/og.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="robots" content="noindex">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/img/icon-96.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#05030A">
+    <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+    <link rel="stylesheet" href="/fonts/fonts.css">
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<header>
+    <nav class="navbar">
+        <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
+        <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks"><span></span><span></span><span></span></button>
+        <div class="nav-links" id="navLinks">
+            <a href="/live">Live Now</a>
+            <a href="/members">Members</a>
+            <a href="/#creators">Creators</a>
+            <a href="/schedule">Schedule</a>
+            <a href="/leaderboard">Leaderboard</a>
+            <a href="/giveaways">Giveaways</a>
+            <a href="/community">Community</a>
+            <a href="/shop">Shop</a>
+        </div>
+        <div class="nav-account" id="navAccount"><a href="/auth/discord/login" class="nav-button">SIGN IN</a></div>
+    </nav>
+</header>
+
+<main class="dash admin-page">
+    <span class="eyebrow">TOLB ADMIN</span>
+    <h1>CONTROL <span>ROOM</span></h1>
+    <p class="muted" id="adminGate" hidden>You need to be signed in as a ToLB admin to use this page. <a class="text-link" href="/auth/discord/login">Sign in with Discord</a></p>
+
+    <div id="adminTools">
+    <nav class="admin-tabs">
+        <a href="#creators">Creators</a>
+        <a href="#featured">Creator of the Week</a>
+        <a href="#giveaways">Giveaways</a>
+        <a href="#events">Events</a>
+        <a href="#members">Members</a>
+        <a href="#reports">Reports</a>
+    </nav>
+
+    <section class="dash-card" id="creators">
+        <h2>CREATORS</h2>
+        <p class="muted small">Approval comes from the ToLB Creator role in Discord and updates each time a creator signs in. <em>Hide</em> takes a page down right away.</p>
+        <table class="admin-table">
+            <thead><tr><th>Creator</th><th>Twitch</th><th>Role</th><th>Live</th><th>Page</th><th></th></tr></thead>
+            <tbody id="adminBody"><tr><td colspan="6" class="muted">Loading...</td></tr></tbody>
+        </table>
+    </section>
+
+    <section class="dash-card" id="featured">
+        <h2>CREATOR OF THE WEEK</h2>
+        <form id="featuredForm" class="form-grid">
+            <label>Creator
+                <select name="slug" id="featuredSelect"><option value="">None</option></select>
+            </label>
+            <label>Why they're featured <span class="hint">(optional)</span>
+                <input name="note" maxlength="280" placeholder="Hit 100 followers this week!">
+            </label>
+            <div class="span-2 form-actions">
+                <button class="button primary" type="submit">SAVE SPOTLIGHT</button>
+                <span class="form-ok" data-ok hidden>Saved!</span>
+                <span class="form-error" data-err hidden></span>
+            </div>
+        </form>
+    </section>
+
+    <section class="dash-card" id="giveaways">
+        <h2>GIVEAWAYS</h2>
+        <form id="giveawayForm" class="form-grid">
+            <label>Title
+                <input name="title" maxlength="80" required placeholder="100 Follower Celebration">
+            </label>
+            <label>Prize
+                <input name="prize" maxlength="80" required placeholder="$25 Steam Gift Card">
+            </label>
+            <label>Ends
+                <input name="endsAt" type="datetime-local" required>
+            </label>
+            <label>Details <span class="hint">(optional)</span>
+                <input name="description" maxlength="600" placeholder="Must be following on Twitch.">
+            </label>
+            <div class="span-2 form-actions">
+                <button class="button primary" type="submit">START GIVEAWAY</button>
+                <span class="form-ok" data-ok hidden>Giveaway started!</span>
+                <span class="form-error" data-err hidden></span>
+            </div>
+        </form>
+        <label class="check-label"><input type="checkbox" id="excludePast"> When drawing, skip people who already won a past giveaway</label>
+        <table class="admin-table">
+            <thead><tr><th>Giveaway</th><th>Ends</th><th>Entries</th><th>Status</th><th></th></tr></thead>
+            <tbody id="giveawayBody"><tr><td colspan="5" class="muted">Loading...</td></tr></tbody>
+        </table>
+    </section>
+
+    <section class="dash-card" id="events">
+        <h2>COMMUNITY EVENTS</h2>
+        <form id="eventForm" class="form-grid">
+            <label>Event name
+                <input name="title" maxlength="80" required placeholder="Community Night">
+            </label>
+            <label>Game
+                <input name="game" maxlength="60" placeholder="GTA V">
+            </label>
+            <label>Starts
+                <input name="startsAt" type="datetime-local" required>
+            </label>
+            <label>Ends <span class="hint">(optional)</span>
+                <input name="endsAt" type="datetime-local">
+            </label>
+            <label>Host
+                <input name="host" maxlength="60" placeholder="DONZOM">
+            </label>
+            <label>Link <span class="hint">(Discord event or stream, optional)</span>
+                <input name="link" type="url" placeholder="https://...">
+            </label>
+            <label class="span-2">Description
+                <input name="description" maxlength="400" placeholder="Custom lobbies, everyone welcome.">
+            </label>
+            <div class="span-2 form-actions">
+                <button class="button primary" type="submit">ADD EVENT</button>
+                <span class="form-ok" data-ok hidden>Event added!</span>
+                <span class="form-error" data-err hidden></span>
+            </div>
+        </form>
+        <table class="admin-table">
+            <thead><tr><th>Event</th><th>When</th><th>Game</th><th></th></tr></thead>
+            <tbody id="eventBody"><tr><td colspan="4" class="muted">Loading...</td></tr></tbody>
+        </table>
+    </section>
+
+    <section class="dash-card" id="members">
+        <h2>MEMBERS</h2>
+        <p class="muted small">Anyone in the ToLB Discord gets a member profile when they sign in. <em>Hide</em> takes a profile out of the directory and turns off their friends and messages.</p>
+        <table class="admin-table">
+            <thead><tr><th>Member</th><th>Games</th><th>Last seen</th><th>Profile</th><th></th></tr></thead>
+            <tbody id="memberBody"><tr><td colspan="5" class="muted">Loading...</td></tr></tbody>
+        </table>
+    </section>
+
+    <section class="dash-card" id="reports">
+        <h2>REPORTS</h2>
+        <p class="muted small">Members can report someone from their profile or a chat. Hide the member above if needed, then mark the report done.</p>
+        <table class="admin-table">
+            <thead><tr><th>When</th><th>Reported</th><th>Reason</th><th>By</th><th>Status</th><th></th></tr></thead>
+            <tbody id="reportBody"><tr><td colspan="6" class="muted">Loading...</td></tr></tbody>
+        </table>
+    </section>
+    </div>
+</main>
+
+<footer>
+    <div class="footer-grid">
+        <div class="footer-brand">
+            <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
+            <p>YOUR STREAM. YOUR COMMUNITY. YOUR LEADERBOARD.</p>
+        </div>
+        <div class="footer-col">
+            <h4>EXPLORE</h4>
+            <a href="/live">Live Now</a>
+            <a href="/members">Members</a>
+            <a href="/#creators">Creators</a>
+            <a href="/schedule">Schedule</a>
+            <a href="/leaderboard">Leaderboard</a>
+        </div>
+        <div class="footer-col">
+            <h4>COMMUNITY</h4>
+            <a href="/community">About ToLB</a>
+            <a href="/promotions">Promotions</a>
+            <a href="/giveaways">Giveaways</a>
+            <a href="/shop">Merch Shop</a>
+            <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">Discord</a>
+        </div>
+        <div class="footer-col">
+            <h4>YOU</h4>
+            <a href="/profile">My Profile</a>
+            <a href="/messages">Messages</a>
+            <a href="/#apply">Apply to Join</a>
+            <a href="/community#charter">The ToLB Charter</a>
+            <a href="/privacy">Privacy</a>
+        </div>
+    </div>
+    <p class="copyright">© 2026 ToLB. Free from ads, surveillance and algorithmic manipulation.</p>
+</footer>
+
+<script src="/common.js"></script>
+<script src="/admin.js"></script>
+</body>
+</html>
