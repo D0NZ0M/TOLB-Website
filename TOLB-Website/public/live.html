@@ -5,7 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Live Now | TOLB</title>
     <meta name="description" content="TOLB creators who are streaming right now.">
-    <link rel="icon" href="/favicon.ico">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/img/icon-96.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#05030A">
     <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
     <link rel="stylesheet" href="/fonts/fonts.css">
     <link rel="stylesheet" href="/style.css">
@@ -23,6 +26,7 @@
             <a href="/leaderboard">Leaderboard</a>
             <a href="/giveaways">Giveaways</a>
             <a href="/community">Community</a>
+            <a href="/shop">Shop</a>
         </div>
         <div class="nav-account" id="navAccount"><a href="/auth/discord/login" class="nav-button">SIGN IN</a></div>
     </nav>
@@ -38,6 +42,21 @@
     <div class="live-grid" id="liveGrid">
         <p class="muted center">Checking who's live...</p>
     </div>
+
+    <section class="arcade" id="arcade" hidden>
+        <div class="arcade-head">
+            <div>
+                <span class="eyebrow">🎮 WHILE YOU WAIT</span>
+                <h2>CROWN <span>RUN</span></h2>
+            </div>
+            <div class="arcade-score">
+                <span>SCORE <strong id="crScore">00000</strong></span>
+                <span>BEST <strong id="crBest">00000</strong></span>
+            </div>
+        </div>
+        <canvas id="crownRun" tabindex="0" aria-label="Crown Run mini game. Press Space or tap to jump."></canvas>
+        <p class="muted small center">Click the game, then Space or ↑ to jump (hold for a higher jump). On a phone, tap. Grab the gold crowns for +25. Your best score stays on this device.</p>
+    </section>
 
     <p class="muted center live-updated" id="liveUpdated"></p>
 </main>
@@ -61,6 +80,7 @@
             <a href="/community">About ToLB</a>
             <a href="/promotions">Promotions</a>
             <a href="/giveaways">Giveaways</a>
+            <a href="/shop">Merch Shop</a>
             <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">Discord</a>
         </div>
         <div class="footer-col">
@@ -75,6 +95,7 @@
 </footer>
 
 <script src="/common.js"></script>
+<script src="/crown-run.js"></script>
 <script src="/live.js"></script>
 </body>
 </html>

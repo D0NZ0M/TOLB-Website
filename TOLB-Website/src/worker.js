@@ -43,6 +43,8 @@ const SCHEMA = [
     body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), read_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS messages_pair ON messages (sender, recipient, id)`,
   `CREATE INDEX IF NOT EXISTS messages_unread ON messages (recipient, read_at)`,
+  `CREATE TABLE IF NOT EXISTS banners (discord_id TEXT PRIMARY KEY, data BLOB NOT NULL, type TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS live_minutes (discord_id TEXT NOT NULL, week_start TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (discord_id, week_start))`,
 ];
@@ -60,7 +62,7 @@ export default {
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
     try {
-      if (path.startsWith("/api/") || path.startsWith("/auth/") || path.startsWith("/creator/")) {
+      if (path.startsWith("/api/") || path.startsWith("/auth/") || path.startsWith("/creator/") || path.startsWith("/banner/")) {
         await ensureSchema(env);
       }
       // ---- Sign-in ----
@@ -83,6 +85,9 @@ export default {
         if (request.method === "PUT") return updateMe(request, env);
         return json({ error: "Method not allowed" }, 405);
       }
+      if (path === "/api/me/banner") return bannerRoute(request, env);
+      const bannerMatch = path.match(/^\/banner\/(\d{5,25})$/);
+      if (bannerMatch && request.method === "GET") return serveBanner(env, bannerMatch[1]);
       // community features
       if (path === "/api/giveaways" && request.method === "GET") return listGiveaways(request, env);
       const enterMatch = path.match(/^\/api\/giveaways\/(\d{1,9})\/enter$/);
@@ -381,6 +386,61 @@ async function getMe(request, env) {
     member: !!(user.inGuild || approved || isAdmin(env, session.discordId)),
     user: { name: user.name || "", avatar: user.avatar || "" },
     creator: approved ? rowToPrivate(row) : null,
+    banner: approved ? await bannerUrl(env, session.discordId) : null,
+  });
+}
+
+/* ---------- creator banners (stored in D1, max 600 KB) ---------- */
+const BANNER_MAX = 600 * 1024;
+
+function imageType(bytes) {
+  if (bytes.length > 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  return null;
+}
+
+async function bannerUrl(env, discordId) {
+  const b = await env.DB.prepare("SELECT updated_at FROM banners WHERE discord_id = ?").bind(discordId).first();
+  return b ? `/banner/${discordId}?v=${encodeURIComponent(b.updated_at)}` : null;
+}
+
+async function bannerRoute(request, env) {
+  if (!sameOrigin(request, env)) return json({ error: "Bad origin" }, 403);
+  const session = await getSession(request, env);
+  if (!session) return json({ error: "Please sign in again." }, 401);
+  const row = await env.DB.prepare("SELECT has_role FROM creators WHERE discord_id = ?").bind(session.discordId).first();
+  if (!row || !row.has_role) return json({ error: "Your creator profile has not been approved yet." }, 403);
+  if (request.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM banners WHERE discord_id = ?").bind(session.discordId).run();
+    return json({ ok: true, banner: null });
+  }
+  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  const len = Number(request.headers.get("content-length") || 0);
+  if (len > BANNER_MAX) return json({ error: "That image is too big (max 600 KB)." }, 413);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (!bytes.length) return json({ error: "No image received." }, 400);
+  if (bytes.length > BANNER_MAX) return json({ error: "That image is too big (max 600 KB)." }, 413);
+  const type = imageType(bytes);
+  if (!type) return json({ error: "Use a JPG, PNG or WebP image." }, 400);
+  await env.DB.prepare(
+    `INSERT INTO banners (discord_id, data, type, updated_at) VALUES (?, ?, ?, datetime('now'))
+     ON CONFLICT(discord_id) DO UPDATE SET data = excluded.data, type = excluded.type, updated_at = excluded.updated_at`
+  ).bind(session.discordId, bytes.buffer, type).run();
+  return json({ ok: true, banner: await bannerUrl(env, session.discordId) });
+}
+
+async function serveBanner(env, discordId) {
+  const b = await env.DB.prepare("SELECT data, type FROM banners WHERE discord_id = ?").bind(discordId).first();
+  if (!b) return new Response("Not found", { status: 404 });
+  return new Response(new Uint8Array(b.data), {
+    headers: {
+      "content-type": b.type,
+      "cache-control": "public, max-age=604800",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'",
+    },
   });
 }
 
@@ -621,6 +681,7 @@ async function creatorPage(request, env, slug) {
   const c = rowToPrivate(row);
   const avatar = c.avatarUrl || c.discordAvatar;
   const initials = c.displayName.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  const banner = await bannerUrl(env, row.discord_id);
 
   const links = [];
   if (c.twitch) links.push(["Twitch", `https://www.twitch.tv/${c.twitch}`, "twitch"]);
@@ -675,7 +736,10 @@ async function creatorPage(request, env, slug) {
   <meta property="og:description" content="${esc(description)}">
   ${avatar ? `<meta property="og:image" content="${esc(avatar)}">` : ""}
   <meta property="og:url" content="${esc(pageUrl)}">
-  <link rel="icon" href="/favicon.ico">
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/img/icon-96.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#05030A">
   <link rel="stylesheet" href="/fonts/fonts.css">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -683,7 +747,7 @@ async function creatorPage(request, env, slug) {
 ${siteHeader()}
 <main class="profile-page">
   ${liveHtml}
-  <section class="profile-hero">
+  <section class="profile-hero${banner ? " has-banner" : ""}"${banner ? ` style="--banner: url('${esc(banner)}')"` : ""}>
     <div class="profile-avatar ${row.is_live ? "is-live" : ""}">
       ${avatar ? `<img src="${esc(avatar)}" alt="${esc(c.displayName)}" referrerpolicy="no-referrer">` : `<span>${esc(initials)}</span>`}
       ${row.is_live ? `<span class="live-badge">LIVE</span>` : ""}
@@ -733,6 +797,7 @@ function siteHeader() {
             <a href="/leaderboard">Leaderboard</a>
             <a href="/giveaways">Giveaways</a>
             <a href="/community">Community</a>
+            <a href="/shop">Shop</a>
         </div>
         <div class="nav-account" id="navAccount"><a href="/auth/discord/login" class="nav-button">SIGN IN</a></div>
     </nav>
@@ -759,6 +824,7 @@ function siteFooter() {
             <a href="/community">About ToLB</a>
             <a href="/promotions">Promotions</a>
             <a href="/giveaways">Giveaways</a>
+            <a href="/shop">Merch Shop</a>
             <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">Discord</a>
         </div>
         <div class="footer-col">

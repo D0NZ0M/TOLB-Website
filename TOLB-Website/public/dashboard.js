@@ -200,6 +200,7 @@ async function init() {
         }
         $("adminLink").hidden = !me.admin;
         fillForm(me.creator);
+        showBanner(me.banner);
         show("stateEditor");
     } catch (e) {
         show("stateSignedOut");
@@ -207,3 +208,62 @@ async function init() {
 }
 
 init();
+
+/* ---------- banner ---------- */
+
+function showBanner(url) {
+    const box = $("bannerPreview");
+    box.style.backgroundImage = url ? `url("${url}")` : "";
+    box.classList.toggle("has-image", !!url);
+    $("bannerRemove").hidden = !url;
+}
+
+function canvasBlob(canvas, type, quality) {
+    return new Promise(resolve => canvas.toBlob(resolve, type, quality));
+}
+
+// Crop to 3:1 from the center and shrink to 1500x500.
+async function makeBanner(file) {
+    const img = await createImageBitmap(file);
+    const W = 1500, H = 500;
+    const scale = Math.max(W / img.width, H / img.height);
+    const sw = W / scale, sh = H / scale;
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    canvas.getContext("2d").drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, W, H);
+    for (const q of [0.85, 0.75, 0.6]) {
+        let blob = await canvasBlob(canvas, "image/webp", q);
+        if (!blob || blob.type !== "image/webp") blob = await canvasBlob(canvas, "image/jpeg", q);
+        if (blob && blob.size <= 600 * 1024) return blob;
+    }
+    throw new Error("That image is too detailed to fit. Try a different one.");
+}
+
+$("bannerFile").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    $("bannerError").hidden = true; $("bannerOk").hidden = true;
+    try {
+        const blob = await makeBanner(file);
+        const res = await fetch("/api/me/banner", { method: "PUT", credentials: "same-origin", headers: { "content-type": blob.type }, body: blob });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Upload failed.");
+        showBanner(data.banner);
+        $("bannerOk").hidden = false;
+    } catch (err) {
+        $("bannerError").textContent = err.message.includes("decode") || err.name === "InvalidStateError" ? "Couldn't read that image." : err.message;
+        $("bannerError").hidden = false;
+    }
+});
+
+$("bannerRemove").addEventListener("click", async () => {
+    $("bannerError").hidden = true; $("bannerOk").hidden = true;
+    try {
+        await ToLB.send("/api/me/banner", "DELETE");
+        showBanner(null);
+    } catch (err) {
+        $("bannerError").textContent = err.message;
+        $("bannerError").hidden = false;
+    }
+});

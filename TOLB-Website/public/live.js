@@ -24,8 +24,10 @@ function renderLive(list) {
         a.href = "/#creators";
         box.appendChild(a);
         liveGrid.appendChild(box);
+        CrownRun.show();
         return;
     }
+    CrownRun.hide();
 
     list.forEach(c => {
         const card = el("article", "live-card");

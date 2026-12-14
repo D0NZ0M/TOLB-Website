@@ -1688,3 +1688,59 @@ a:hover > .card-cta { color: var(--gold); transform: translateX(4px); }
     .bubble { max-width: 85%; }
     .member-filters select { flex: 1; }
 }
+
+/* creator banner (uploaded in the dashboard) */
+.profile-hero.has-banner {
+    background:
+        linear-gradient(90deg, rgba(5, 3, 10, 0.88) 0%, rgba(5, 3, 10, 0.55) 55%, rgba(5, 3, 10, 0.25) 100%),
+        var(--banner) center / cover no-repeat;
+}
+.banner-preview {
+    height: 160px; margin-bottom: 16px;
+    display: flex; align-items: center; justify-content: center;
+    background:
+        linear-gradient(90deg, rgba(5, 3, 10, 0.6), rgba(5, 3, 10, 0.4)),
+        url("/img/banner.webp") center / cover no-repeat;
+    background-size: cover; background-position: center;
+    border: 1px solid rgba(247, 201, 72, 0.45);
+}
+.banner-preview span { font-family: var(--font-head); letter-spacing: 1.5px; color: var(--muted); font-size: 13px; }
+.banner-preview.has-image span { display: none; }
+.banner-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.file-button { position: relative; overflow: hidden; }
+.file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+
+/* Crown Run mini game (Live Now, only when nobody is live) */
+.arcade { max-width: 940px; margin: 40px auto 0; }
+.arcade[hidden] { display: none; }
+.arcade-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.arcade-head h2 { font-size: 34px; margin-top: 6px; }
+.arcade-head h2 span { color: var(--gold); }
+.arcade-score { display: flex; gap: 22px; font-family: var(--font-head); font-size: 14px; letter-spacing: 1.5px; color: var(--muted); }
+.arcade-score strong { color: var(--gold); font-weight: 400; margin-left: 6px; }
+#crownRun {
+    display: block; width: 100%; aspect-ratio: 900 / 260; cursor: pointer; touch-action: manipulation;
+    border: 1px solid rgba(247, 201, 72, 0.5); box-shadow: var(--purple-glow);
+}
+#crownRun:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.arcade > p { margin-top: 12px; }
+
+/* shop (coming soon) */
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 24px; margin-bottom: 40px; }
+.shop-card {
+    position: relative; padding: 26px; text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    background: linear-gradient(160deg, rgba(139, 44, 245, 0.16), transparent 55%), var(--panel);
+    border: 1px solid rgba(181, 108, 255, 0.35);
+    clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
+}
+.shop-art { position: relative; width: 100%; aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle, rgba(139, 44, 245, 0.35), transparent 65%), var(--midnight); margin-bottom: 8px; }
+.shop-art img { width: 55%; height: auto; filter: grayscale(0.6) brightness(0.55) blur(1px); }
+.shop-lock { position: absolute; font-size: 42px; filter: drop-shadow(0 0 12px rgba(247, 201, 72, 0.6)); }
+.shop-card h3 { font-size: 22px; }
+.soon-tag { margin-top: 6px; padding: 5px 12px; font-family: var(--font-head); font-size: 12px; letter-spacing: 2px; color: #1A0E00; background: var(--gold-grad); }
+.shop-notify { text-align: center; padding: 40px 24px; }
+.shop-notify h2 { margin-bottom: 10px; }
+.shop-notify h2 span { color: var(--gold); }
+.shop-notify p { margin-bottom: 22px; }

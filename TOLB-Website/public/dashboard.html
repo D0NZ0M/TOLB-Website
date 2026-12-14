@@ -5,7 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Creator Dashboard | TOLB</title>
     <meta name="robots" content="noindex">
-    <link rel="icon" href="/favicon.ico">
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
+    <link rel="icon" type="image/png" sizes="96x96" href="/img/icon-96.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#05030A">
     <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
     <link rel="stylesheet" href="/fonts/fonts.css">
     <link rel="stylesheet" href="/style.css">
@@ -23,6 +26,7 @@
             <a href="/leaderboard">Leaderboard</a>
             <a href="/giveaways">Giveaways</a>
             <a href="/community">Community</a>
+            <a href="/shop">Shop</a>
         </div>
         <div class="nav-account" id="navAccount"><a href="/auth/discord/login" class="nav-button">SIGN IN</a></div>
     </nav>
@@ -103,6 +107,20 @@
         </section>
 
         <section class="dash-card">
+            <h2>BANNER</h2>
+            <p class="muted small">The image behind your profile picture on your creator page. Wide images work best (we crop to 3:1, 1500×500). JPG, PNG or WebP.</p>
+            <div class="banner-preview" id="bannerPreview"><span>Default ToLB banner</span></div>
+            <div class="banner-actions">
+                <label class="button secondary small-button file-button">UPLOAD BANNER
+                    <input type="file" id="bannerFile" accept="image/jpeg,image/png,image/webp">
+                </label>
+                <button type="button" class="button secondary small-button" id="bannerRemove" hidden>USE DEFAULT</button>
+                <span class="form-error" id="bannerError" hidden></span>
+                <span class="form-ok" id="bannerOk" hidden>Banner saved!</span>
+            </div>
+        </section>
+
+        <section class="dash-card">
             <h2>CHANNELS</h2>
             <div class="form-grid">
                 <label>Twitch username <span class="hint">(powers your LIVE badge)</span>
@@ -167,6 +185,7 @@
             <a href="/community">About ToLB</a>
             <a href="/promotions">Promotions</a>
             <a href="/giveaways">Giveaways</a>
+            <a href="/shop">Merch Shop</a>
             <a href="https://discord.gg/yWeCz85xPZ" target="_blank" rel="noopener noreferrer">Discord</a>
         </div>
         <div class="footer-col">

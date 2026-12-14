@@ -1,0 +1,12 @@
+{
+  "name": "ToLB | Top of the Leaderboard",
+  "short_name": "ToLB",
+  "icons": [
+    { "src": "/img/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/img/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ],
+  "theme_color": "#05030A",
+  "background_color": "#05030A",
+  "display": "browser",
+  "start_url": "/"
+}
