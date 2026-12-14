@@ -19,6 +19,7 @@
     box.hidden = false;
 
     const hero = el("section", "profile-hero member-hero");
+    if (m.banner) { hero.classList.add("has-banner"); hero.style.setProperty("--banner", `url("${m.banner}")`); }
     hero.appendChild(ToLB.memberAvatar(m, "large"));
     const intro = el("div", "profile-intro");
     intro.appendChild(el("span", "eyebrow", "TOLB MEMBER"));
@@ -83,6 +84,13 @@
             location.href = "/members";
         });
         right.appendChild(block);
+        const report = el("button", "text-button report-link", "Report this member");
+        report.type = "button";
+        report.addEventListener("click", () => {
+            if (right.querySelector(".report-box")) return;
+            right.appendChild(reportForm(m));
+        });
+        right.appendChild(report);
     }
     grid.append(left, right);
     box.appendChild(grid);

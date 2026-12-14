@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Leaderboard | ToLB</title>
     <meta name="description" content="The ToLB leaderboard: creators ranked by hours streamed.">
+    <meta property="og:site_name" content="ToLB">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Leaderboard | ToLB">
+    <meta property="og:description" content="The ToLB leaderboard: creators ranked by hours streamed.">
+    <meta property="og:url" content="https://tolb.stream/leaderboard">
+    <meta property="og:image" content="https://tolb.stream/img/og.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
     <link rel="icon" type="image/png" sizes="96x96" href="/img/icon-96.png">
     <link rel="manifest" href="/site.webmanifest">
@@ -18,7 +27,8 @@
 <header>
     <nav class="navbar">
         <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
-        <div class="nav-links">
+        <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks"><span></span><span></span><span></span></button>
+        <div class="nav-links" id="navLinks">
             <a href="/live">Live Now</a>
             <a href="/members">Members</a>
             <a href="/#creators">Creators</a>
@@ -36,7 +46,7 @@
 <section class="page-hero compact">
     <span class="eyebrow">🏆 TOP OF THE LEADERBOARD</span>
     <h1>WHO'S ON <strong>TOP?</strong></h1>
-    <p class="page-lead">ToLB creators ranked by hours streamed live on Twitch. The weekly board resets every Monday.</p>
+    <p class="page-lead">ToLB creators ranked by hours streamed live on Twitch, Kick and YouTube. The weekly board resets every Monday.</p>
     <div class="tabs" role="tablist">
         <button class="tab active" data-board="weekly" role="tab" aria-selected="true">THIS WEEK</button>
         <button class="tab" data-board="allTime" role="tab" aria-selected="false">ALL TIME</button>
@@ -77,6 +87,7 @@
             <a href="/messages">Messages</a>
             <a href="/#apply">Apply to Join</a>
             <a href="/community#charter">The ToLB Charter</a>
+            <a href="/privacy">Privacy</a>
         </div>
     </div>
     <p class="copyright">© 2026 ToLB. Free from ads, surveillance and algorithmic manipulation.</p>

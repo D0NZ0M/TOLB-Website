@@ -4,6 +4,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin | ToLB</title>
+    <meta property="og:site_name" content="ToLB">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Admin | ToLB">
+    <meta property="og:description" content="Your stream. Your community. Your leaderboard.">
+    <meta property="og:url" content="https://tolb.stream/admin">
+    <meta property="og:image" content="https://tolb.stream/img/og.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="robots" content="noindex">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
     <link rel="icon" type="image/png" sizes="96x96" href="/img/icon-96.png">
@@ -18,7 +27,8 @@
 <header>
     <nav class="navbar">
         <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
-        <div class="nav-links">
+        <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks"><span></span><span></span><span></span></button>
+        <div class="nav-links" id="navLinks">
             <a href="/live">Live Now</a>
             <a href="/members">Members</a>
             <a href="/#creators">Creators</a>
@@ -44,6 +54,7 @@
         <a href="#giveaways">Giveaways</a>
         <a href="#events">Events</a>
         <a href="#members">Members</a>
+        <a href="#reports">Reports</a>
     </nav>
 
     <section class="dash-card" id="creators">
@@ -144,6 +155,15 @@
             <tbody id="memberBody"><tr><td colspan="5" class="muted">Loading...</td></tr></tbody>
         </table>
     </section>
+
+    <section class="dash-card" id="reports">
+        <h2>REPORTS</h2>
+        <p class="muted small">Members can report someone from their profile or a chat. Hide the member above if needed, then mark the report done.</p>
+        <table class="admin-table">
+            <thead><tr><th>When</th><th>Reported</th><th>Reason</th><th>By</th><th>Status</th><th></th></tr></thead>
+            <tbody id="reportBody"><tr><td colspan="6" class="muted">Loading...</td></tr></tbody>
+        </table>
+    </section>
     </div>
 </main>
 
@@ -175,6 +195,7 @@
             <a href="/messages">Messages</a>
             <a href="/#apply">Apply to Join</a>
             <a href="/community#charter">The ToLB Charter</a>
+            <a href="/privacy">Privacy</a>
         </div>
     </div>
     <p class="copyright">© 2026 ToLB. Free from ads, surveillance and algorithmic manipulation.</p>

@@ -125,7 +125,7 @@ function readSocials() {
 
 /* ---------- form ---------- */
 
-const FIELDS = ["displayName", "slug", "avatarUrl", "bio", "mainGames", "community", "twitch", "kick", "youtube", "featuredVideo"];
+const FIELDS = ["displayName", "slug", "avatarUrl", "bio", "mainGames", "community", "kick", "youtube", "featuredVideo"];
 
 function fillForm(c) {
     FIELDS.forEach(f => { form.elements[f].value = c[f] || ""; });
@@ -137,6 +137,7 @@ function fillForm(c) {
     $("socialList").innerHTML = "";
     (c.socials || []).forEach(s => addSocialRow(s.label, s.url));
     updateAddButton();
+    renderTwitch(c);
 }
 
 form.elements.bio.addEventListener("input", () => {
@@ -200,7 +201,7 @@ async function init() {
         }
         $("adminLink").hidden = !me.admin;
         fillForm(me.creator);
-        showBanner(me.banner);
+        ToLB.picturesEditor($("pictures"), me.images, { avatarHint: "Square works best. Shown on your creator page, cards and member profile." });
         show("stateEditor");
     } catch (e) {
         show("stateSignedOut");
@@ -209,61 +210,38 @@ async function init() {
 
 init();
 
-/* ---------- banner ---------- */
+/* ---------- Twitch connection ---------- */
 
-function showBanner(url) {
-    const box = $("bannerPreview");
-    box.style.backgroundImage = url ? `url("${url}")` : "";
-    box.classList.toggle("has-image", !!url);
-    $("bannerRemove").hidden = !url;
-}
-
-function canvasBlob(canvas, type, quality) {
-    return new Promise(resolve => canvas.toBlob(resolve, type, quality));
-}
-
-// Crop to 3:1 from the center and shrink to 1500x500.
-async function makeBanner(file) {
-    const img = await createImageBitmap(file);
-    const W = 1500, H = 500;
-    const scale = Math.max(W / img.width, H / img.height);
-    const sw = W / scale, sh = H / scale;
-    const canvas = document.createElement("canvas");
-    canvas.width = W; canvas.height = H;
-    canvas.getContext("2d").drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, W, H);
-    for (const q of [0.85, 0.75, 0.6]) {
-        let blob = await canvasBlob(canvas, "image/webp", q);
-        if (!blob || blob.type !== "image/webp") blob = await canvasBlob(canvas, "image/jpeg", q);
-        if (blob && blob.size <= 600 * 1024) return blob;
+function renderTwitch(c) {
+    const ok = c.twitch && c.twitchVerified;
+    $("twitchStatus").innerHTML = "";
+    if (ok) {
+        $("twitchStatus").className = "twitch-ok";
+        $("twitchStatus").append("✓ Connected as ", ToLB.link("https://www.twitch.tv/" + encodeURIComponent(c.twitch), "text-link", c.twitch, true));
+    } else {
+        $("twitchStatus").className = "muted";
+        $("twitchStatus").textContent = c.twitch ? `${c.twitch} (not verified yet, connect to turn on live tracking)` : "Not connected";
     }
-    throw new Error("That image is too detailed to fit. Try a different one.");
+    $("twitchConnect").textContent = ok ? "SWITCH ACCOUNT" : "CONNECT TWITCH";
+    $("twitchDisconnect").hidden = !c.twitch;
 }
 
-$("bannerFile").addEventListener("change", async (e) => {
-    const file = e.target.files[0];
-    e.target.value = "";
-    if (!file) return;
-    $("bannerError").hidden = true; $("bannerOk").hidden = true;
+$("twitchDisconnect").addEventListener("click", async () => {
     try {
-        const blob = await makeBanner(file);
-        const res = await fetch("/api/me/banner", { method: "PUT", credentials: "same-origin", headers: { "content-type": blob.type }, body: blob });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || "Upload failed.");
-        showBanner(data.banner);
-        $("bannerOk").hidden = false;
+        await ToLB.send("/api/me/twitch", "DELETE");
+        renderTwitch({ twitch: "", twitchVerified: false });
     } catch (err) {
-        $("bannerError").textContent = err.message.includes("decode") || err.name === "InvalidStateError" ? "Couldn't read that image." : err.message;
-        $("bannerError").hidden = false;
+        $("twitchMsg").textContent = err.message; $("twitchMsg").hidden = false;
     }
 });
 
-$("bannerRemove").addEventListener("click", async () => {
-    $("bannerError").hidden = true; $("bannerOk").hidden = true;
-    try {
-        await ToLB.send("/api/me/banner", "DELETE");
-        showBanner(null);
-    } catch (err) {
-        $("bannerError").textContent = err.message;
-        $("bannerError").hidden = false;
-    }
-});
+(function twitchNotice() {
+    const t = new URLSearchParams(location.search).get("twitch");
+    if (!t) return;
+    const msg = { connected: "Twitch connected! Your LIVE badge will update within a few minutes.", failed: "Twitch connection didn't finish. Try again.", setup: "Twitch isn't set up on the site yet." }[t];
+    if (!msg) return;
+    $("twitchMsg").textContent = msg;
+    $("twitchMsg").className = t === "connected" ? "form-ok small" : "form-error small";
+    $("twitchMsg").hidden = false;
+    history.replaceState(null, "", "/dashboard");
+})();

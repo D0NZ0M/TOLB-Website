@@ -13,7 +13,7 @@ function render() {
     if (!rows.length) {
         const empty = el("li", "creator-empty");
         empty.append(el("h3", "", "THE BOARD IS WIDE OPEN"),
-            el("p", "", "Stream on Twitch as a ToLB creator and your hours start counting automatically."));
+            el("p", "", "Connect your channel in the creator dashboard and your live hours count automatically."));
         list.appendChild(empty);
         return;
     }

@@ -4,6 +4,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Creator Dashboard | TOLB</title>
+    <meta property="og:site_name" content="ToLB">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Creator Dashboard | TOLB">
+    <meta property="og:description" content="Your stream. Your community. Your leaderboard.">
+    <meta property="og:url" content="https://tolb.stream/dashboard">
+    <meta property="og:image" content="https://tolb.stream/img/og.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="robots" content="noindex">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
     <link rel="icon" type="image/png" sizes="96x96" href="/img/icon-96.png">
@@ -18,7 +27,8 @@
 <header>
     <nav class="navbar">
         <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
-        <div class="nav-links">
+        <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks"><span></span><span></span><span></span></button>
+        <div class="nav-links" id="navLinks">
             <a href="/live">Live Now</a>
             <a href="/members">Members</a>
             <a href="/#creators">Creators</a>
@@ -91,7 +101,7 @@
                 <label>Page address
                     <div class="prefix-input"><span>tolb.stream/creator/</span><input name="slug" maxlength="30" pattern="[a-z0-9_-]{2,30}" required></div>
                 </label>
-                <label class="span-2">Profile picture link <span class="hint">(leave blank to use your Discord picture)</span>
+                <label class="span-2">Profile picture link <span class="hint">(optional; an uploaded picture above wins, then this, then your Discord picture)</span>
                     <input name="avatarUrl" type="url" placeholder="https://...">
                 </label>
                 <label class="span-2">Short biography <span class="hint" id="bioCount">0/500</span>
@@ -107,25 +117,22 @@
         </section>
 
         <section class="dash-card">
-            <h2>BANNER</h2>
-            <p class="muted small">The image behind your profile picture on your creator page. Wide images work best (we crop to 3:1, 1500×500). JPG, PNG or WebP.</p>
-            <div class="banner-preview" id="bannerPreview"><span>Default ToLB banner</span></div>
-            <div class="banner-actions">
-                <label class="button secondary small-button file-button">UPLOAD BANNER
-                    <input type="file" id="bannerFile" accept="image/jpeg,image/png,image/webp">
-                </label>
-                <button type="button" class="button secondary small-button" id="bannerRemove" hidden>USE DEFAULT</button>
-                <span class="form-error" id="bannerError" hidden></span>
-                <span class="form-ok" id="bannerOk" hidden>Banner saved!</span>
-            </div>
+            <h2>PICTURES</h2>
+            <div id="pictures"></div>
         </section>
 
         <section class="dash-card">
             <h2>CHANNELS</h2>
             <div class="form-grid">
-                <label>Twitch username <span class="hint">(powers your LIVE badge)</span>
-                    <input name="twitch" maxlength="60" placeholder="your_twitch_name">
-                </label>
+                <div class="span-2 twitch-connect" id="twitchBox">
+                    <span class="field-label">Twitch <span class="hint">(powers your LIVE badge, alerts and leaderboard hours)</span></span>
+                    <div class="twitch-row">
+                        <span id="twitchStatus" class="muted">Not connected</span>
+                        <a class="button small-button twitch-button" id="twitchConnect" href="/auth/twitch/login">CONNECT TWITCH</a>
+                        <button type="button" class="text-button" id="twitchDisconnect" hidden>Disconnect</button>
+                    </div>
+                    <p class="form-error small" id="twitchMsg" hidden></p>
+                </div>
                 <label>Kick username
                     <input name="kick" maxlength="60" placeholder="your_kick_name">
                 </label>
@@ -194,6 +201,7 @@
             <a href="/messages">Messages</a>
             <a href="/#apply">Apply to Join</a>
             <a href="/community#charter">The ToLB Charter</a>
+            <a href="/privacy">Privacy</a>
         </div>
     </div>
     <p class="copyright">© 2026 ToLB. Free from ads, surveillance and algorithmic manipulation.</p>

@@ -70,8 +70,16 @@ async function openChat(f) {
     back.addEventListener("click", () => $("chatBox").classList.remove("has-chat"));
     const who = ToLB.link("/member/" + encodeURIComponent(f.slug), "chat-who");
     who.append(ToLB.memberAvatar(f, "tiny"), el("strong", "", f.name));
-    head.append(back, who);
+    const report = el("button", "text-button chat-report", "Report");
+    report.type = "button";
+    report.addEventListener("click", () => {
+        const pane = document.querySelector(".chat-pane");
+        if (pane.querySelector(".report-box")) return;
+        pane.insertBefore(reportForm(f), $("chatLog"));
+    });
+    head.append(back, who, report);
     $("chatLog").innerHTML = "";
+    document.querySelectorAll(".chat-pane .report-box").forEach(b => b.remove());
     $("chatError").hidden = true;
     $("chatForm").hidden = false;
     history.replaceState(null, "", "/messages?with=" + encodeURIComponent(f.id));

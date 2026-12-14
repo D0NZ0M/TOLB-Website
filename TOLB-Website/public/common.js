@@ -167,7 +167,123 @@ ToLB.refreshBadge = async function () {
     box.append(toggle, menu);
 };
 
+// phone menu
+ToLB.wireMenu = function () {
+    const btn = document.querySelector(".nav-toggle");
+    const links = document.getElementById("navLinks");
+    if (!btn || !links) return;
+    const set = (open) => {
+        links.classList.toggle("open", open);
+        btn.setAttribute("aria-expanded", String(open));
+        btn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+    };
+    btn.addEventListener("click", () => set(!links.classList.contains("open")));
+    links.addEventListener("click", (e) => { if (e.target.closest("a")) set(false); });
+    document.addEventListener("click", (e) => { if (!btn.contains(e.target) && !links.contains(e.target)) set(false); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") set(false); });
+};
+
 document.addEventListener("DOMContentLoaded", () => {
+    ToLB.wireMenu();
     ToLB.refreshBadge();
     setInterval(ToLB.refreshBadge, 60000);
 });
+
+/* ---------- picture uploads (profile picture + banner) ---------- */
+
+// Center-crop to W x H and compress under maxBytes. Returns a Blob.
+ToLB.makeImage = async function (file, W, H, maxBytes) {
+    let img;
+    try { img = await createImageBitmap(file); } catch (e) { throw new Error("Couldn't read that image. Try a JPG or PNG."); }
+    const scale = Math.max(W / img.width, H / img.height);
+    const sw = W / scale, sh = H / scale;
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    canvas.getContext("2d").drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, W, H);
+    const toBlob = (type, q) => new Promise(r => canvas.toBlob(r, type, q));
+    for (const q of [0.85, 0.75, 0.6, 0.45]) {
+        let blob = await toBlob("image/webp", q);
+        if (!blob || blob.type !== "image/webp") blob = await toBlob("image/jpeg", q);
+        if (blob && blob.size <= maxBytes) return blob;
+    }
+    throw new Error("That image is too detailed to fit. Try a different one.");
+};
+
+ToLB.IMAGE_SPECS = {
+    avatar: { W: 400, H: 400, max: 200 * 1024 },
+    banner: { W: 1500, H: 500, max: 600 * 1024 },
+};
+
+ToLB.uploadImage = async function (kind, file) {
+    const spec = ToLB.IMAGE_SPECS[kind];
+    const blob = await ToLB.makeImage(file, spec.W, spec.H, spec.max);
+    const res = await fetch("/api/me/image/" + kind, {
+        method: "PUT", credentials: "same-origin", headers: { "content-type": blob.type }, body: blob,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Upload failed.");
+    return data;
+};
+
+// Builds the "profile picture + banner" editor inside root.
+ToLB.picturesEditor = function (root, images, opts) {
+    opts = opts || {};
+    root.innerHTML = "";
+    root.className = "pictures-editor";
+    const state = Object.assign({ avatar: null, banner: null }, images || {});
+    const msg = ToLB.el("p", "form-error small");
+    msg.hidden = true;
+    const say = (text, ok) => { msg.textContent = text; msg.className = ok ? "form-ok small" : "form-error small"; msg.hidden = !text; };
+
+    const block = (kind, title, hint) => {
+        const wrap = ToLB.el("div", "picture-block " + kind);
+        wrap.appendChild(ToLB.el("span", "field-label", title));
+        const preview = ToLB.el("div", kind === "avatar" ? "avatar-preview" : "banner-preview");
+        preview.appendChild(ToLB.el("span", "", kind === "avatar" ? "Discord picture" : "Default ToLB banner"));
+        const actions = ToLB.el("div", "banner-actions");
+        const pick = ToLB.el("label", "button secondary small-button file-button", "UPLOAD");
+        const input = ToLB.el("input");
+        input.type = "file"; input.accept = "image/jpeg,image/png,image/webp";
+        input.setAttribute("aria-label", "Upload " + title.toLowerCase());
+        pick.appendChild(input);
+        const remove = ToLB.el("button", "button secondary small-button", "REMOVE");
+        remove.type = "button";
+        actions.append(pick, remove);
+        wrap.append(preview, actions, ToLB.el("p", "muted small", hint));
+        const show = () => {
+            preview.style.backgroundImage = state[kind] ? `url("${state[kind]}")` : "";
+            preview.classList.toggle("has-image", !!state[kind]);
+            remove.hidden = !state[kind];
+        };
+        input.addEventListener("change", async () => {
+            const file = input.files[0];
+            input.value = "";
+            if (!file) return;
+            say("");
+            pick.classList.add("busy");
+            try {
+                Object.assign(state, await ToLB.uploadImage(kind, file));
+                show();
+                say((kind === "avatar" ? "Profile picture" : "Banner") + " saved!", true);
+                if (kind === "avatar") ToLB.refreshBadge();
+            } catch (e) { say(e.message); }
+            pick.classList.remove("busy");
+        });
+        remove.addEventListener("click", async () => {
+            say("");
+            try {
+                Object.assign(state, await ToLB.send("/api/me/image/" + kind, "DELETE"));
+                show();
+                if (kind === "avatar") ToLB.refreshBadge();
+            } catch (e) { say(e.message); }
+        });
+        show();
+        return wrap;
+    };
+    const grid = ToLB.el("div", "pictures-grid");
+    grid.append(
+        block("avatar", "Profile picture", opts.avatarHint || "Square works best. JPG, PNG or WebP."),
+        block("banner", "Banner", "The wide image behind your picture. Cropped to 3:1 (1500×500).")
+    );
+    root.append(grid, msg);
+};

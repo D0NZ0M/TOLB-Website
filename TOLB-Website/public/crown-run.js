@@ -4,7 +4,7 @@ const CrownRun = (function () {
     const W = 900, H = 260, GROUND = 214;
     let canvas, ctx, section, scoreEl, bestEl;
     let state = "idle";            // idle | running | over
-    let bonus = 0, player, obstacles, crowns, sparks, speed, score, distance, nextSpawn, flash, last, raf, best;
+    let bonus = 0, startedAt = 0, onOver = null, player, obstacles, crowns, sparks, speed, score, distance, nextSpawn, flash, last, raf, best;
     const logo = new Image();
     logo.src = "/img/logo-small.webp";
 
@@ -23,6 +23,7 @@ const CrownRun = (function () {
         reset();
         state = "running";
         last = performance.now();
+        startedAt = last;
         cancelAnimationFrame(raf);
         raf = requestAnimationFrame(loop);
     }
@@ -32,6 +33,7 @@ const CrownRun = (function () {
         if (score > best) { best = score; try { localStorage.setItem("tolb-crownrun-best", String(best)); } catch (e) {} }
         updateHud();
         draw();
+        if (onOver) onOver(score, Math.round(performance.now() - startedAt));
     }
 
     function spawn() {
@@ -142,7 +144,7 @@ const CrownRun = (function () {
 
     function overlay(title, sub) {
         ctx.fillStyle = "rgba(5,3,10,0.55)"; ctx.fillRect(0, 0, W, H);
-        ctx.fillStyle = "#F7C948"; ctx.font = "34px 'Russo One', sans-serif";
+        ctx.fillStyle = "#F7C948"; ctx.font = "34px 'Russo One', 'Arial Black', sans-serif";
         ctx.fillText(title, W / 2, H / 2 - 10);
         ctx.fillStyle = "#ECEAF2"; ctx.font = "600 18px 'Rajdhani', sans-serif";
         ctx.fillText(sub, W / 2, H / 2 + 24);
@@ -193,11 +195,13 @@ const CrownRun = (function () {
         logo.onload = () => { if (state !== "running") draw(); };
         updateHud();
         draw();
+        if (document.fonts) document.fonts.ready.then(() => { if (state !== "running") draw(); });
         return true;
     }
 
     let ready = false;
     return {
+        onGameOver(fn) { onOver = fn; },
         show() {
             if (!ready) ready = init();
             if (section) section.hidden = false;
@@ -207,4 +211,47 @@ const CrownRun = (function () {
             if (ready) pause();
         },
     };
+})();
+
+/* Weekly Crown Run board */
+const CrownBoard = (function () {
+    let loaded = false;
+    const $ = (id) => document.getElementById(id);
+
+    async function load() {
+        let data;
+        try { data = await ToLB.get("/api/arcade"); } catch (e) { return; }
+        loaded = true;
+        const list = $("crBoard");
+        list.innerHTML = "";
+        if (!data.top.length) list.appendChild(ToLB.el("li", "muted small board-empty", "No scores yet this week. Be the first!"));
+        data.top.forEach((r, i) => {
+            const li = ToLB.el("li", r.me ? "me" : "");
+            li.appendChild(ToLB.el("span", "board-rank", i === 0 ? "👑" : String(i + 1)));
+            li.appendChild(ToLB.memberAvatar(r, "tiny"));
+            li.appendChild(ToLB.link("/member/" + encodeURIComponent(r.slug), "board-name", r.name));
+            li.appendChild(ToLB.el("span", "board-score", String(r.score)));
+            list.appendChild(li);
+        });
+        const note = $("crBoardNote");
+        note.innerHTML = "";
+        if (!data.signedIn) {
+            note.append("Want on the board? ", ToLB.link("/auth/discord/login", "text-link", "Sign in with Discord"), ".");
+        } else if (!data.canSave) {
+            note.textContent = "Join the ToLB Discord to get on the board.";
+        } else if (data.mine) {
+            note.textContent = `Your best this week: ${data.mine.score} (rank #${data.mine.rank})`;
+        } else {
+            note.textContent = "Your best run this week saves automatically.";
+        }
+        return data;
+    }
+
+    async function submit(score, ms) {
+        if (!ToLB.me || !ToLB.me.signedIn || !ToLB.me.memberSlug || score < 1) return;
+        try { await ToLB.send("/api/arcade", "POST", { score, ms }); } catch (e) { return; }
+        load();
+    }
+
+    return { load, submit, get loaded() { return loaded; } };
 })();

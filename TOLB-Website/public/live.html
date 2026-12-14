@@ -5,6 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Live Now | TOLB</title>
     <meta name="description" content="TOLB creators who are streaming right now.">
+    <meta property="og:site_name" content="ToLB">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Live Now | TOLB">
+    <meta property="og:description" content="TOLB creators who are streaming right now.">
+    <meta property="og:url" content="https://tolb.stream/live">
+    <meta property="og:image" content="https://tolb.stream/img/og.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" href="/favicon.ico" sizes="48x48">
     <link rel="icon" type="image/png" sizes="96x96" href="/img/icon-96.png">
     <link rel="manifest" href="/site.webmanifest">
@@ -18,7 +27,8 @@
 <header>
     <nav class="navbar">
         <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
-        <div class="nav-links">
+        <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks"><span></span><span></span><span></span></button>
+        <div class="nav-links" id="navLinks">
             <a href="/live" class="active">Live Now</a>
             <a href="/members">Members</a>
             <a href="/#creators">Creators</a>
@@ -54,8 +64,15 @@
                 <span>BEST <strong id="crBest">00000</strong></span>
             </div>
         </div>
-        <canvas id="crownRun" tabindex="0" aria-label="Crown Run mini game. Press Space or tap to jump."></canvas>
-        <p class="muted small center">Click the game, then Space or ↑ to jump (hold for a higher jump). On a phone, tap. Grab the gold crowns for +25. Your best score stays on this device.</p>
+        <div class="arcade-body">
+            <canvas id="crownRun" tabindex="0" aria-label="Crown Run mini game. Press Space or tap to jump."></canvas>
+            <aside class="arcade-board">
+                <h3>THIS WEEK'S <span>TOP 10</span></h3>
+                <ol id="crBoard"><li class="muted small">Loading...</li></ol>
+                <p class="muted small" id="crBoardNote"></p>
+            </aside>
+        </div>
+        <p class="muted small center">Click the game, then Space or ↑ to jump (hold for a higher jump). On a phone, tap. Grab the gold crowns for +25. Signed-in members' best runs go on the weekly board, which resets every Monday.</p>
     </section>
 
     <p class="muted center live-updated" id="liveUpdated"></p>
@@ -89,6 +106,7 @@
             <a href="/messages">Messages</a>
             <a href="/#apply">Apply to Join</a>
             <a href="/community#charter">The ToLB Charter</a>
+            <a href="/privacy">Privacy</a>
         </div>
     </div>
     <p class="copyright">© 2026 ToLB. Free from ads, surveillance and algorithmic manipulation.</p>

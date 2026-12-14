@@ -208,6 +208,41 @@ async function loadMembers() {
     });
 }
 
+/* ---------- reports ---------- */
+
+async function loadReports() {
+    const body = $("reportBody");
+    const list = await ToLB.get("/api/admin/reports");
+    if (!list.length) { messageRow(body, "No reports. 🎉", 6); return; }
+    body.innerHTML = "";
+    const who = (p) => {
+        const td = cell();
+        if (p.slug) td.appendChild(ToLB.link("/member/" + encodeURIComponent(p.slug), "text-link", p.name, true));
+        else td.textContent = p.name;
+        return td;
+    };
+    list.forEach(r => {
+        const tr = el("tr");
+        tr.appendChild(cell(new Date(r.at.replace(" ", "T") + "Z").toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })));
+        const reported = who(r.reported);
+        if (r.reported.hidden) reported.appendChild(el("span", "muted small", " (hidden)"));
+        tr.appendChild(reported);
+        const reason = cell();
+        reason.appendChild(el("strong", "", r.reason));
+        if (r.details) reason.appendChild(el("p", "muted small", r.details));
+        tr.appendChild(reason);
+        tr.appendChild(who(r.reporter));
+        tr.appendChild(cell(r.status === "open" ? "Open" : "Done", "report-status " + r.status));
+        const act = cell();
+        act.appendChild(actionButton(r.status === "open" ? "MARK DONE" : "REOPEN", async () => {
+            await ToLB.send("/api/admin/reports/" + r.id, "PUT", { status: r.status === "open" ? "resolved" : "open" });
+            loadReports();
+        }));
+        tr.appendChild(act);
+        body.appendChild(tr);
+    });
+}
+
 /* ---------- start ---------- */
 
 (async function () {
@@ -221,4 +256,5 @@ async function loadMembers() {
     loadGiveaways().catch(() => {});
     loadEvents().catch(() => {});
     loadMembers().catch(() => {});
+    loadReports().catch(() => {});
 })();

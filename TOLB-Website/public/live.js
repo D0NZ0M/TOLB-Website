@@ -25,6 +25,7 @@ function renderLive(list) {
         box.appendChild(a);
         liveGrid.appendChild(box);
         CrownRun.show();
+        if (!CrownBoard.loaded) { CrownRun.onGameOver(CrownBoard.submit); CrownBoard.load(); }
         return;
     }
     CrownRun.hide();
@@ -33,7 +34,7 @@ function renderLive(list) {
         const card = el("article", "live-card");
 
         const thumbLink = el("a", "live-thumb");
-        thumbLink.href = "https://www.twitch.tv/" + encodeURIComponent(c.twitch);
+        thumbLink.href = c.liveUrl || ("https://www.twitch.tv/" + encodeURIComponent(c.twitch));
         thumbLink.target = "_blank";
         thumbLink.rel = "noopener noreferrer";
         if (c.liveThumbnail) {
@@ -45,6 +46,7 @@ function renderLive(list) {
             thumbLink.appendChild(img);
         }
         thumbLink.appendChild(el("span", "live-badge", "LIVE"));
+        if (c.livePlatform) thumbLink.appendChild(el("span", "platform-badge " + c.livePlatform, c.livePlatform.toUpperCase()));
         if (c.liveViewers) {
             thumbLink.appendChild(el("span", "viewer-count", c.liveViewers.toLocaleString() + " watching"));
         }
@@ -56,7 +58,7 @@ function renderLive(list) {
         if (c.liveTitle) body.appendChild(el("p", "live-title", c.liveTitle));
         if (c.liveGame) body.appendChild(el("p", "creator-game", "🎮 " + c.liveGame));
 
-        const watch = el("a", "button primary", "WATCH ON TWITCH");
+        const watch = el("a", "button primary", "WATCH ON " + ({ twitch: "TWITCH", kick: "KICK", youtube: "YOUTUBE" }[c.livePlatform] || "TWITCH"));
         watch.href = thumbLink.href;
         watch.target = "_blank";
         watch.rel = "noopener noreferrer";

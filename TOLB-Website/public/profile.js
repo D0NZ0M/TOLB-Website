@@ -130,7 +130,22 @@ form.addEventListener("submit", async (e) => {
     }
     options = m.options;
     fill(m);
+    ToLB.picturesEditor($("pictures"), m.images);
     form.hidden = false;
     document.addEventListener("tolb:me", (ev) => { $("creatorNote").hidden = !ev.detail.creatorSlug; });
     if (ToLB.me) $("creatorNote").hidden = !ToLB.me.creatorSlug;
 })();
+
+$("deleteButton").addEventListener("click", async () => {
+    $("deleteError").hidden = true;
+    const confirm = $("deleteConfirm").value.trim();
+    if (confirm !== "DELETE") { $("deleteError").textContent = "Type DELETE in the box first."; $("deleteError").hidden = false; return; }
+    $("deleteButton").disabled = true;
+    try {
+        await ToLB.send("/api/me/delete", "POST", { confirm });
+        location.href = "/?deleted=1";
+    } catch (err) {
+        $("deleteError").textContent = err.message; $("deleteError").hidden = false;
+        $("deleteButton").disabled = false;
+    }
+});

@@ -43,32 +43,66 @@ const SCHEMA = [
     body TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), read_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS messages_pair ON messages (sender, recipient, id)`,
   `CREATE INDEX IF NOT EXISTS messages_unread ON messages (recipient, read_at)`,
-  `CREATE TABLE IF NOT EXISTS banners (discord_id TEXT PRIMARY KEY, data BLOB NOT NULL, type TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS images (discord_id TEXT NOT NULL, kind TEXT NOT NULL, data BLOB NOT NULL, type TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (discord_id, kind))`,
+  `CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter TEXT NOT NULL, reported TEXT NOT NULL,
+    reason TEXT NOT NULL, details TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS game_scores (discord_id TEXT NOT NULL, week_start TEXT NOT NULL, name TEXT NOT NULL, score INTEGER NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (discord_id, week_start))`,
+  `CREATE INDEX IF NOT EXISTS game_scores_week ON game_scores (week_start, score DESC)`,
   `CREATE TABLE IF NOT EXISTS live_minutes (discord_id TEXT NOT NULL, week_start TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (discord_id, week_start))`,
+];
+
+// Columns added after launch. Each runs once; "duplicate column" errors are expected and ignored.
+const COLUMNS = [
+  "ALTER TABLE creators ADD COLUMN twitch_verified INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE creators ADD COLUMN live_platform TEXT",
+  "ALTER TABLE creators ADD COLUMN live_url TEXT",
+  "ALTER TABLE creators ADD COLUMN yt_channel_id TEXT",
+  "ALTER TABLE creators ADD COLUMN pic TEXT",
+  "ALTER TABLE creators ADD COLUMN banner TEXT",
+  "ALTER TABLE members ADD COLUMN pic TEXT",
+  "ALTER TABLE members ADD COLUMN banner TEXT",
 ];
 
 let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  const have = new Set();
+  for (const t of ["creators", "members"]) {
+    const { results } = await env.DB.prepare(`PRAGMA table_info(${t})`).all();
+    results.forEach((c) => have.add(`${t}.${c.name}`));
+  }
+  for (const sql of COLUMNS) {
+    const [, table, col] = sql.match(/ALTER TABLE (\w+) ADD COLUMN (\w+)/);
+    if (have.has(`${table}.${col}`)) continue;
+    try { await env.DB.prepare(sql).run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
+  }
   schemaReady = true;
 }
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.hostname.startsWith("www.")) {
+      url.hostname = url.hostname.slice(4);
+      return Response.redirect(url.toString(), 301);
+    }
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
     try {
-      if (path.startsWith("/api/") || path.startsWith("/auth/") || path.startsWith("/creator/") || path.startsWith("/banner/")) {
+      if (path.startsWith("/api/") || path.startsWith("/auth/") || path.startsWith("/creator/") || path.startsWith("/u/")) {
         await ensureSchema(env);
       }
       // ---- Sign-in ----
       if (path === "/auth/discord/login") return discordLogin(request, env);
       if (path === "/auth/discord/callback") return discordCallback(request, env, url);
       if (path === "/auth/logout") return logout(request, env);
+      if (path === "/auth/twitch/login") return twitchConnect(request, env);
+      if (path === "/auth/twitch/callback") return twitchCallback(request, env, url);
+      if (path === "/api/me/twitch" && request.method === "DELETE") return twitchDisconnect(request, env);
 
       // ---- API ----
       if (path === "/api/creators" && request.method === "GET") {
@@ -85,9 +119,10 @@ export default {
         if (request.method === "PUT") return updateMe(request, env);
         return json({ error: "Method not allowed" }, 405);
       }
-      if (path === "/api/me/banner") return bannerRoute(request, env);
-      const bannerMatch = path.match(/^\/banner\/(\d{5,25})$/);
-      if (bannerMatch && request.method === "GET") return serveBanner(env, bannerMatch[1]);
+      const imgMatch = path.match(/^\/api\/me\/image\/(banner|avatar)$/);
+      if (imgMatch) return imageRoute(request, env, imgMatch[1]);
+      const serveMatch = path.match(/^\/u\/(\d{5,25})\/(banner|avatar)$/);
+      if (serveMatch && request.method === "GET") return serveImage(env, serveMatch[1], serveMatch[2]);
       // community features
       if (path === "/api/giveaways" && request.method === "GET") return listGiveaways(request, env);
       const enterMatch = path.match(/^\/api\/giveaways\/(\d{1,9})\/enter$/);
@@ -99,12 +134,14 @@ export default {
 
       // members, friends, messages
       if (path.startsWith("/api/members") || path.startsWith("/api/friends") || path.startsWith("/api/messages") ||
-          path === "/api/me/member" || path === "/api/me/badge") {
+          path === "/api/me/member" || path === "/api/me/badge" || path === "/api/me/delete" || path === "/api/reports") {
         return memberRoutes(request, env, path, url);
       }
 
+      if (path === "/api/arcade") return arcadeRoutes(request, env);
+
       // admin tools
-      if (path.startsWith("/api/admin/members")) return adminMemberRoutes(request, env, path);
+      if (path.startsWith("/api/admin/members") || path.startsWith("/api/admin/reports")) return adminMemberRoutes(request, env, path);
       if (path.startsWith("/api/admin/") && path !== "/api/admin/creators" && !/^\/api\/admin\/creators\//.test(path)) {
         return adminRoutes(request, env, path);
       }
@@ -226,6 +263,88 @@ async function getSession(request, env) {
 function redirectUri(env, request) {
   const base = env.SITE_URL || new URL(request.url).origin;
   return `${base.replace(/\/$/, "")}/auth/discord/callback`;
+}
+
+/* ---------- Connect Twitch: proves the creator owns the channel ---------- */
+const TWITCH_STATE_COOKIE = "tolb_twitch_state";
+
+function siteBase(env, request) {
+  return (env.SITE_URL || new URL(request.url).origin).replace(/\/$/, "");
+}
+
+async function approvedCreator(request, env) {
+  const session = await getSession(request, env);
+  if (!session) return null;
+  const row = await env.DB.prepare("SELECT * FROM creators WHERE discord_id = ? AND has_role = 1").bind(session.discordId).first();
+  return row ? { session, row } : null;
+}
+
+async function twitchConnect(request, env) {
+  if (!env.TWITCH_CLIENT_ID || !env.TWITCH_CLIENT_SECRET) return redirect("/dashboard?twitch=setup");
+  const me = await approvedCreator(request, env);
+  if (!me) return redirect("/dashboard");
+  const state = randomToken(16);
+  const params = new URLSearchParams({
+    client_id: env.TWITCH_CLIENT_ID,
+    redirect_uri: `${siteBase(env, request)}/auth/twitch/callback`,
+    response_type: "code",
+    scope: "",
+    state,
+    force_verify: "true",
+  });
+  return redirect(`https://id.twitch.tv/oauth2/authorize?${params}`, { "set-cookie": cookie(TWITCH_STATE_COOKIE, state, 600) });
+}
+
+async function twitchCallback(request, env, url) {
+  const clear = { "set-cookie": cookie(TWITCH_STATE_COOKIE, "", 0) };
+  const me = await approvedCreator(request, env);
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  const saved = getCookie(request, TWITCH_STATE_COOKIE);
+  if (!me || !code || !state || !saved || state !== saved) return redirect("/dashboard?twitch=failed", clear);
+  const tokenRes = await fetch("https://id.twitch.tv/oauth2/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.TWITCH_CLIENT_ID,
+      client_secret: env.TWITCH_CLIENT_SECRET,
+      code,
+      grant_type: "authorization_code",
+      redirect_uri: `${siteBase(env, request)}/auth/twitch/callback`,
+    }),
+  });
+  if (!tokenRes.ok) return redirect("/dashboard?twitch=failed", clear);
+  const { access_token } = await tokenRes.json();
+  const userRes = await fetch("https://api.twitch.tv/helix/users", {
+    headers: { "client-id": env.TWITCH_CLIENT_ID, authorization: `Bearer ${access_token}` },
+  });
+  // we only needed to know who they are; drop the token right away
+  fetch("https://id.twitch.tv/oauth2/revoke", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: env.TWITCH_CLIENT_ID, token: access_token }),
+  }).catch(() => {});
+  if (!userRes.ok) return redirect("/dashboard?twitch=failed", clear);
+  const u = ((await userRes.json()).data || [])[0];
+  if (!u || !u.login) return redirect("/dashboard?twitch=failed", clear);
+  const login = String(u.login).toLowerCase();
+  const reset = "is_live = 0, live_title = NULL, live_game = NULL, live_viewers = NULL, live_thumbnail = NULL, live_started_at = NULL, live_platform = NULL, live_url = NULL";
+  await env.DB.batch([
+    // a channel can only belong to one creator
+    env.DB.prepare(`UPDATE creators SET twitch = '', twitch_verified = 0, ${reset} WHERE twitch = ? AND discord_id != ?`).bind(login, me.row.discord_id),
+    env.DB.prepare(`UPDATE creators SET twitch = ?, twitch_verified = 1, ${reset}, updated_at = datetime('now') WHERE discord_id = ?`).bind(login, me.row.discord_id),
+  ]);
+  return redirect("/dashboard?twitch=connected", clear);
+}
+
+async function twitchDisconnect(request, env) {
+  if (!sameOrigin(request, env)) return json({ error: "Bad origin" }, 403);
+  const me = await approvedCreator(request, env);
+  if (!me) return json({ error: "Not allowed" }, 403);
+  await env.DB.prepare(
+    "UPDATE creators SET twitch = '', twitch_verified = 0, is_live = 0, live_platform = NULL, live_url = NULL WHERE discord_id = ?"
+  ).bind(me.row.discord_id).run();
+  return json({ ok: true });
 }
 
 function discordLogin(request, env) {
@@ -356,6 +475,7 @@ function rowToPrivate(row) {
     bio: row.bio || "",
     mainGames: row.main_games || "",
     twitch: row.twitch || "",
+    twitchVerified: !!row.twitch_verified,
     youtube: row.youtube || "",
     kick: row.kick || "",
     featuredVideo: row.featured_video || "",
@@ -386,12 +506,12 @@ async function getMe(request, env) {
     member: !!(user.inGuild || approved || isAdmin(env, session.discordId)),
     user: { name: user.name || "", avatar: user.avatar || "" },
     creator: approved ? rowToPrivate(row) : null,
-    banner: approved ? await bannerUrl(env, session.discordId) : null,
+    images: await imageUrls(env, session.discordId),
   });
 }
 
-/* ---------- creator banners (stored in D1, max 600 KB) ---------- */
-const BANNER_MAX = 600 * 1024;
+/* ---------- uploaded pictures: banner + profile picture (stored in D1) ---------- */
+const IMAGE_MAX = { banner: 600 * 1024, avatar: 200 * 1024 };
 
 function imageType(bytes) {
   if (bytes.length > 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
@@ -401,38 +521,53 @@ function imageType(bytes) {
   return null;
 }
 
-async function bannerUrl(env, discordId) {
-  const b = await env.DB.prepare("SELECT updated_at FROM banners WHERE discord_id = ?").bind(discordId).first();
-  return b ? `/banner/${discordId}?v=${encodeURIComponent(b.updated_at)}` : null;
+async function imageUrls(env, discordId) {
+  const { results } = await env.DB.prepare("SELECT kind, updated_at FROM images WHERE discord_id = ?").bind(discordId).all();
+  const out = { banner: null, avatar: null };
+  for (const r of results) out[r.kind] = `/u/${discordId}/${r.kind}?v=${encodeURIComponent(r.updated_at)}`;
+  return out;
 }
 
-async function bannerRoute(request, env) {
+async function imageRoute(request, env, kind) {
   if (!sameOrigin(request, env)) return json({ error: "Bad origin" }, 403);
   const session = await getSession(request, env);
   if (!session) return json({ error: "Please sign in again." }, 401);
-  const row = await env.DB.prepare("SELECT has_role FROM creators WHERE discord_id = ?").bind(session.discordId).first();
-  if (!row || !row.has_role) return json({ error: "Your creator profile has not been approved yet." }, 403);
+  const creator = await env.DB.prepare("SELECT has_role FROM creators WHERE discord_id = ?").bind(session.discordId).first();
+  const member = await env.DB.prepare("SELECT hidden FROM members WHERE discord_id = ?").bind(session.discordId).first();
+  const allowed = (creator && creator.has_role) || (member && !member.hidden);
+  if (!allowed) return json({ error: "Join the ToLB Discord and sign in again to upload pictures." }, 403);
   if (request.method === "DELETE") {
-    await env.DB.prepare("DELETE FROM banners WHERE discord_id = ?").bind(session.discordId).run();
-    return json({ ok: true, banner: null });
+    await env.DB.prepare("DELETE FROM images WHERE discord_id = ? AND kind = ?").bind(session.discordId, kind).run();
+    return json({ ok: true, ...(await syncImageColumns(env, session.discordId)) });
   }
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
-  const len = Number(request.headers.get("content-length") || 0);
-  if (len > BANNER_MAX) return json({ error: "That image is too big (max 600 KB)." }, 413);
+  const max = IMAGE_MAX[kind];
+  const tooBig = `That image is too big (max ${Math.round(max / 1024)} KB).`;
+  if (Number(request.headers.get("content-length") || 0) > max) return json({ error: tooBig }, 413);
   const bytes = new Uint8Array(await request.arrayBuffer());
   if (!bytes.length) return json({ error: "No image received." }, 400);
-  if (bytes.length > BANNER_MAX) return json({ error: "That image is too big (max 600 KB)." }, 413);
+  if (bytes.length > max) return json({ error: tooBig }, 413);
   const type = imageType(bytes);
   if (!type) return json({ error: "Use a JPG, PNG or WebP image." }, 400);
   await env.DB.prepare(
-    `INSERT INTO banners (discord_id, data, type, updated_at) VALUES (?, ?, ?, datetime('now'))
-     ON CONFLICT(discord_id) DO UPDATE SET data = excluded.data, type = excluded.type, updated_at = excluded.updated_at`
-  ).bind(session.discordId, bytes.buffer, type).run();
-  return json({ ok: true, banner: await bannerUrl(env, session.discordId) });
+    `INSERT INTO images (discord_id, kind, data, type, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(discord_id, kind) DO UPDATE SET data = excluded.data, type = excluded.type, updated_at = excluded.updated_at`
+  ).bind(session.discordId, kind, bytes.buffer, type).run();
+  return json({ ok: true, ...(await syncImageColumns(env, session.discordId)) });
 }
 
-async function serveBanner(env, discordId) {
-  const b = await env.DB.prepare("SELECT data, type FROM banners WHERE discord_id = ?").bind(discordId).first();
+// copy the current picture links onto the creator + member rows so lists don't need extra lookups
+async function syncImageColumns(env, discordId) {
+  const urls = await imageUrls(env, discordId);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE creators SET pic = ?, banner = ? WHERE discord_id = ?").bind(urls.avatar, urls.banner, discordId),
+    env.DB.prepare("UPDATE members SET pic = ?, banner = ? WHERE discord_id = ?").bind(urls.avatar, urls.banner, discordId),
+  ]);
+  return urls;
+}
+
+async function serveImage(env, discordId, kind) {
+  const b = await env.DB.prepare("SELECT data, type FROM images WHERE discord_id = ? AND kind = ?").bind(discordId, kind).first();
   if (!b) return new Response("Not found", { status: 404 });
   return new Response(new Uint8Array(b.data), {
     headers: {
@@ -535,8 +670,7 @@ async function updateMe(request, env) {
   const featured = httpsUrl(body.featuredVideo);
   if (featured === null) errors.push("Featured video must be an https:// link.");
   else if (featured && !videoEmbed(featured, env)) errors.push("Featured video must be a YouTube video or a Twitch video or clip.");
-  const twitch = twitchLogin(body.twitch);
-  if (twitch === null) errors.push("Twitch should be your Twitch username.");
+  const twitch = row.twitch || ""; // only changed through "Connect Twitch"
   const kick = kickName(body.kick);
   if (kick === null) errors.push("Kick should be your Kick username.");
   const timezone = String(body.timezone || "America/New_York");
@@ -556,6 +690,9 @@ async function updateMe(request, env) {
   if (errors.length) return json({ error: errors.join(" ") }, 400);
 
   const schedule = normalizeSchedule(body.schedule);
+  if ((youtube || "") !== (row.youtube || "")) {
+    await env.DB.prepare("UPDATE creators SET yt_channel_id = NULL WHERE discord_id = ?").bind(session.discordId).run();
+  }
   const twitchChanged = (twitch || "") !== (row.twitch || "");
 
   await env.DB.prepare(
@@ -605,7 +742,7 @@ function rowToPublic(row) {
   return {
     slug: row.slug,
     name: row.display_name,
-    avatar: row.avatar_url || row.discord_avatar || "",
+    avatar: row.pic || row.avatar_url || row.discord_avatar || "",
     bio: row.bio || "",
     games: row.main_games || "",
     platforms: [row.twitch && "Twitch", row.youtube && "YouTube", row.kick && "Kick"].filter(Boolean),
@@ -615,6 +752,8 @@ function rowToPublic(row) {
     liveGame: row.is_live ? row.live_game || "" : "",
     liveViewers: row.is_live ? row.live_viewers || 0 : 0,
     liveThumbnail: row.is_live ? row.live_thumbnail || "" : "",
+    livePlatform: row.is_live ? row.live_platform || "twitch" : "",
+    liveUrl: row.is_live ? row.live_url || (row.twitch ? `https://www.twitch.tv/${row.twitch}` : "") : "",
   };
 }
 
@@ -679,9 +818,9 @@ async function creatorPage(request, env, slug) {
   if (!row) return notFound(request, env);
 
   const c = rowToPrivate(row);
-  const avatar = c.avatarUrl || c.discordAvatar;
+  const avatar = row.pic || c.avatarUrl || c.discordAvatar;
   const initials = c.displayName.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
-  const banner = await bannerUrl(env, row.discord_id);
+  const banner = row.banner || null;
 
   const links = [];
   if (c.twitch) links.push(["Twitch", `https://www.twitch.tv/${c.twitch}`, "twitch"]);
@@ -715,10 +854,10 @@ async function creatorPage(request, env, slug) {
     : "";
 
   const liveHtml = row.is_live
-    ? `<a class="live-banner" href="https://www.twitch.tv/${esc(c.twitch)}" target="_blank" rel="noopener noreferrer">
+    ? `<a class="live-banner" href="${esc(row.live_url || `https://www.twitch.tv/${c.twitch}`)}" target="_blank" rel="noopener noreferrer">
          <span class="live-dot"></span> LIVE NOW
          <span class="live-banner-title">${esc(row.live_title || "")}${row.live_game ? ` · ${esc(row.live_game)}` : ""}</span>
-         <span class="live-banner-cta">WATCH ON TWITCH →</span>
+         <span class="live-banner-cta">WATCH ON ${esc((PLATFORM_NAME[row.live_platform] || "Twitch").toUpperCase())} →</span>
        </a>`
     : "";
 
@@ -734,7 +873,10 @@ async function creatorPage(request, env, slug) {
   <meta name="description" content="${esc(description)}">
   <meta property="og:title" content="${esc(c.displayName)} | TOLB Creator">
   <meta property="og:description" content="${esc(description)}">
-  ${avatar ? `<meta property="og:image" content="${esc(avatar)}">` : ""}
+  <meta property="og:site_name" content="ToLB">
+  <meta property="og:type" content="profile">
+  <meta property="og:image" content="${esc(banner ? siteBase(env, request) + banner : siteBase(env, request) + "/img/og.jpg")}">
+  <meta name="twitter:card" content="summary_large_image">
   <meta property="og:url" content="${esc(pageUrl)}">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
     <link rel="icon" type="image/png" sizes="96x96" href="/img/icon-96.png">
@@ -789,7 +931,8 @@ function siteHeader() {
   return `<header>
     <nav class="navbar">
         <a href="/" class="logo"><img src="/img/logo-small.webp" alt="" width="52" height="52"><span class="logo-text">ToLB</span></a>
-        <div class="nav-links">
+        <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks"><span></span><span></span><span></span></button>
+        <div class="nav-links" id="navLinks">
             <a href="/live">Live Now</a>
             <a href="/members">Members</a>
             <a href="/#creators">Creators</a>
@@ -833,6 +976,7 @@ function siteFooter() {
             <a href="/messages">Messages</a>
             <a href="/#apply">Apply to Join</a>
             <a href="/community#charter">The ToLB Charter</a>
+            <a href="/privacy">Privacy</a>
         </div>
     </div>
     <p class="copyright">© 2026 ToLB. Free from ads, surveillance and algorithmic manipulation.</p>
@@ -883,8 +1027,166 @@ function maybeRefreshLive(env, ctx) {
   })().catch((e) => console.error("live refresh", e)));
 }
 
+/* ---------- live status: Twitch (verified), Kick, YouTube ---------- */
+
+async function twitchLive(env, rows) {
+  const live = new Map();
+  const list = rows.filter((r) => r.twitch && r.twitch_verified);
+  if (!list.length || !env.TWITCH_CLIENT_ID || !env.TWITCH_CLIENT_SECRET) return live;
+  for (let i = 0; i < list.length; i += 100) {
+    const qs = list.slice(i, i + 100).map((r) => `user_login=${encodeURIComponent(r.twitch)}`).join("&");
+    let token = await twitchAppToken(env);
+    const get = (t) => fetch(`https://api.twitch.tv/helix/streams?first=100&${qs}`, {
+      headers: { "client-id": env.TWITCH_CLIENT_ID, authorization: `Bearer ${t}` },
+    });
+    let res = await get(token);
+    if (res.status === 401) res = await get(await twitchAppToken(env, true));
+    if (!res.ok) throw new Error(`Twitch streams failed: ${res.status}`);
+    const data = await res.json();
+    for (const s of data.data || []) {
+      if (s.type !== "live") continue;
+      live.set(String(s.user_login).toLowerCase(), {
+        platform: "twitch",
+        title: s.title, game: s.game_name, viewers: s.viewer_count || 0,
+        thumbnail: String(s.thumbnail_url || "").replace("{width}", "640").replace("{height}", "360"),
+        startedAt: s.started_at, url: `https://www.twitch.tv/${s.user_login}`,
+      });
+    }
+  }
+  return live;
+}
+
+async function kickAppToken(env, forceNew = false) {
+  if (!forceNew) {
+    const cached = await kvGet(env, "kick_token");
+    if (cached) return cached;
+  }
+  const res = await fetch("https://id.kick.com/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: env.KICK_CLIENT_ID, client_secret: env.KICK_CLIENT_SECRET, grant_type: "client_credentials" }),
+  });
+  if (!res.ok) throw new Error(`Kick token failed: ${res.status}`);
+  const data = await res.json();
+  await kvSet(env, "kick_token", data.access_token, Math.max(60, (data.expires_in || 3600) - 300));
+  return data.access_token;
+}
+
+async function kickLive(env, rows) {
+  const live = new Map();
+  const list = rows.filter((r) => r.kick);
+  if (!list.length || !env.KICK_CLIENT_ID || !env.KICK_CLIENT_SECRET) return live;
+  for (let i = 0; i < list.length; i += 50) {
+    const qs = list.slice(i, i + 50).map((r) => `slug=${encodeURIComponent(r.kick)}`).join("&");
+    const get = (t) => fetch(`https://api.kick.com/public/v1/channels?${qs}`, { headers: { authorization: `Bearer ${t}` } });
+    let res = await get(await kickAppToken(env));
+    if (res.status === 401) res = await get(await kickAppToken(env, true));
+    if (!res.ok) throw new Error(`Kick channels failed: ${res.status}`);
+    const data = await res.json();
+    for (const ch of data.data || []) {
+      const s = ch.stream || {};
+      if (!s.is_live) continue;
+      live.set(String(ch.slug).toLowerCase(), {
+        platform: "kick",
+        title: ch.stream_title || "", game: (ch.category && ch.category.name) || "", viewers: s.viewer_count || 0,
+        thumbnail: typeof s.thumbnail === "string" ? s.thumbnail : "",
+        startedAt: s.start_time || null, url: `https://kick.com/${ch.slug}`,
+      });
+    }
+  }
+  return live;
+}
+
+// "@handle", channel URL, or channel ID -> channel ID (cached on the creator row)
+async function youtubeChannelId(env, row) {
+  if (row.yt_channel_id) return row.yt_channel_id;
+  let handle = "", id = "";
+  try {
+    const u = new URL(row.youtube);
+    const path = decodeURIComponent(u.pathname);
+    const m1 = path.match(/^\/channel\/(UC[\w-]{20,})/);
+    const m2 = path.match(/^\/(@[\w.-]{2,})/);
+    if (m1) id = m1[1]; else if (m2) handle = m2[1];
+  } catch { return ""; }
+  if (!id && handle) {
+    const r = await fetch(`https://www.googleapis.com/youtube/v3/channels?part=id&forHandle=${encodeURIComponent(handle)}&key=${env.YOUTUBE_API_KEY}`);
+    if (!r.ok) return "";
+    const d = await r.json();
+    id = d.items && d.items[0] ? d.items[0].id : "";
+  }
+  if (id) await env.DB.prepare("UPDATE creators SET yt_channel_id = ? WHERE discord_id = ?").bind(id, row.discord_id).run();
+  return id;
+}
+
+// YouTube quota is limited, so this runs at most every 6 minutes and the result is cached.
+async function youtubeLive(env, rows) {
+  const list = rows.filter((r) => r.youtube);
+  if (!list.length || !env.YOUTUBE_API_KEY) return new Map();
+  const cached = await kvGet(env, "yt_live");
+  if (cached) return new Map(safeParse(cached, []));
+  const live = new Map();
+  const videoOwner = new Map();
+  for (const r of list) {
+    const ch = await youtubeChannelId(env, r);
+    if (!ch) continue;
+    const uploads = "UU" + ch.slice(2);
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=3&playlistId=${uploads}&key=${env.YOUTUBE_API_KEY}`);
+    if (!res.ok) continue;
+    const d = await res.json();
+    for (const it of d.items || []) videoOwner.set(it.contentDetails.videoId, r.discord_id);
+  }
+  const ids = [...videoOwner.keys()];
+  for (let i = 0; i < ids.length; i += 50) {
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet,liveStreamingDetails&id=${ids.slice(i, i + 50).join(",")}&key=${env.YOUTUBE_API_KEY}`);
+    if (!res.ok) continue;
+    const d = await res.json();
+    for (const v of d.items || []) {
+      if (!v.snippet || v.snippet.liveBroadcastContent !== "live") continue;
+      const owner = videoOwner.get(v.id);
+      const lsd = v.liveStreamingDetails || {};
+      live.set(owner, {
+        platform: "youtube",
+        title: v.snippet.title || "", game: "", viewers: Number(lsd.concurrentViewers || 0),
+        thumbnail: `https://i.ytimg.com/vi/${v.id}/hqdefault_live.jpg`,
+        startedAt: lsd.actualStartTime || null, url: `https://www.youtube.com/watch?v=${v.id}`,
+      });
+    }
+  }
+  await kvSet(env, "yt_live", JSON.stringify([...live]), 360);
+  return live;
+}
+
+const PLATFORM_NAME = { twitch: "Twitch", kick: "Kick", youtube: "YouTube" };
+
+async function sendLiveAlert(env, row, s) {
+  if (!env.DISCORD_LIVE_WEBHOOK) return;
+  const key = `alerted:${row.discord_id}`;
+  const stamp = `${s.platform}:${s.startedAt || ""}`;
+  if ((await kvGet(env, key)) === stamp) return;
+  await kvSet(env, key, stamp, 60 * 60 * 24 * 2);
+  const site = (env.SITE_URL || "https://tolb.stream").replace(/\/$/, "");
+  const embed = {
+    title: String(s.title || `${row.display_name} is live!`).slice(0, 250),
+    url: s.url,
+    description: `${s.game ? `🎮 **${s.game}**\n` : ""}[Watch on ${PLATFORM_NAME[s.platform]}](${s.url}) · [ToLB page](${site}/creator/${row.slug})`,
+    color: 0x8b2cf5,
+    author: { name: `${row.display_name} is LIVE on ${PLATFORM_NAME[s.platform]}` },
+    footer: { text: "ToLB · Top of the Leaderboard" },
+  };
+  if (s.thumbnail) embed.image = { url: s.thumbnail + (s.platform === "twitch" ? `?t=${Date.now()}` : "") };
+  await fetch(env.DISCORD_LIVE_WEBHOOK, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      username: "ToLB Live",
+      content: `🔴 **${row.display_name}** just went live! ${s.url}`,
+      embeds: [embed],
+      allowed_mentions: { parse: [] },
+    }),
+  }).catch((e) => console.error("live alert", e));
+}
+
 async function refreshLive(env) {
-  if (!env.TWITCH_CLIENT_ID || !env.TWITCH_CLIENT_SECRET) return;
   const prevRaw = await env.DB.prepare("SELECT v FROM kv WHERE k = 'live_refreshed'").first();
   const prev = prevRaw ? Number(prevRaw.v) : 0;
   const nowMs = Date.now();
@@ -893,59 +1195,47 @@ async function refreshLive(env) {
   const elapsed = prev ? Math.min(5, Math.max(0, Math.round((nowMs - prev) / 60000))) : 0;
 
   const { results } = await env.DB.prepare(
-    "SELECT discord_id, twitch FROM creators WHERE has_role = 1 AND hidden = 0 AND twitch != ''"
+    "SELECT * FROM creators WHERE has_role = 1 AND hidden = 0 AND (twitch != '' OR kick != '' OR youtube != '')"
   ).all();
   if (!results.length) return;
 
-  const live = new Map();
-  for (let i = 0; i < results.length; i += 100) {
-    const batch = results.slice(i, i + 100);
-    const qs = batch.map((r) => `user_login=${encodeURIComponent(r.twitch)}`).join("&");
-    let token = await twitchAppToken(env);
-    let res = await fetch(`https://api.twitch.tv/helix/streams?first=100&${qs}`, {
-      headers: { "client-id": env.TWITCH_CLIENT_ID, authorization: `Bearer ${token}` },
-    });
-    if (res.status === 401) {
-      token = await twitchAppToken(env, true);
-      res = await fetch(`https://api.twitch.tv/helix/streams?first=100&${qs}`, {
-        headers: { "client-id": env.TWITCH_CLIENT_ID, authorization: `Bearer ${token}` },
-      });
-    }
-    if (!res.ok) throw new Error(`Twitch streams failed: ${res.status}`);
-    const data = await res.json();
-    for (const s of data.data || []) {
-      if (s.type === "live") live.set(String(s.user_login).toLowerCase(), s);
-    }
-  }
+  const safe = (p) => p.catch((e) => { console.error(e); return null; });
+  const [tw, kk, yt] = await Promise.all([safe(twitchLive(env, results)), safe(kickLive(env, results)), safe(youtubeLive(env, results))]);
 
   const now = new Date().toISOString();
-  const stmts = results.map((r) => {
-    const s = live.get(r.twitch.toLowerCase());
-    return env.DB.prepare(
-      `UPDATE creators SET is_live = ?, live_title = ?, live_game = ?, live_viewers = ?,
-         live_thumbnail = ?, live_started_at = ?, live_checked_at = ? WHERE discord_id = ?`
+  const week = weekStart(new Date());
+  const stmts = [];
+  for (const r of results) {
+    let s = null, known = true;
+    if (r.twitch && r.twitch_verified) { if (tw) s = tw.get(r.twitch.toLowerCase()) || null; else known = false; }
+    if (!s && r.kick) { if (kk) s = kk.get(r.kick.toLowerCase()) || null; else if (env.KICK_CLIENT_ID) known = false; }
+    if (!s && r.youtube) { if (yt) s = yt.get(r.discord_id) || null; else if (env.YOUTUBE_API_KEY) known = false; }
+    // if a platform check failed, keep the old status instead of flipping to offline
+    if (!s && !known) continue;
+    stmts.push(env.DB.prepare(
+      `UPDATE creators SET is_live = ?, live_title = ?, live_game = ?, live_viewers = ?, live_thumbnail = ?,
+         live_started_at = ?, live_platform = ?, live_url = ?, live_checked_at = ? WHERE discord_id = ?`
     ).bind(
       s ? 1 : 0,
       s ? String(s.title || "").slice(0, 140) : null,
-      s ? String(s.game_name || "").slice(0, 80) : null,
-      s ? s.viewer_count || 0 : null,
-      s ? String(s.thumbnail_url || "").replace("{width}", "640").replace("{height}", "360") : null,
-      s ? s.started_at : null,
+      s ? String(s.game || "").slice(0, 80) : null,
+      s ? s.viewers : null,
+      s ? s.thumbnail || null : null,
+      s ? s.startedAt : null,
+      s ? s.platform : null,
+      s ? s.url : null,
       now,
       r.discord_id
-    );
-  });
-  const week = weekStart(new Date());
-  if (elapsed > 0) {
-    for (const r of results) {
-      if (!live.get(r.twitch.toLowerCase())) continue;
+    ));
+    if (s && elapsed > 0) {
       stmts.push(env.DB.prepare(
         `INSERT INTO live_minutes (discord_id, week_start, minutes) VALUES (?, ?, ?)
          ON CONFLICT(discord_id, week_start) DO UPDATE SET minutes = minutes + excluded.minutes`
       ).bind(r.discord_id, week, elapsed));
     }
+    if (s && !r.is_live) await sendLiveAlert(env, r, s);
   }
-  await env.DB.batch(stmts);
+  if (stmts.length) await env.DB.batch(stmts);
 }
 
 // Monday (UTC) of the given date, as YYYY-MM-DD
@@ -1220,6 +1510,7 @@ async function adminRoutes(request, env, path) {
 ========================================================= */
 
 const PLATFORM_KEYS = ["xbox", "psn", "steam", "switch", "epic", "riot", "battlenet", "ea"];
+const REPORT_REASONS = ["Harassment or bullying", "Spam or scams", "Hate or slurs", "Inappropriate content", "Impersonation", "Other"];
 const LOOKING_FOR = ["Duo partner", "Squad", "Chill games", "Competitive", "Co-op", "Stream buddies", "Collabs", "Raids & shoutouts", "Just vibing"];
 
 async function uniqueMemberSlug(env, base) {
@@ -1244,6 +1535,7 @@ async function ensureMember(env, u) {
   await env.DB.prepare(
     "INSERT OR IGNORE INTO members (discord_id, slug, display_name, avatar, last_seen) VALUES (?, ?, ?, ?, datetime('now'))"
   ).bind(u.id, slug, String(u.name || u.username || "Member").slice(0, 40), u.avatar).run();
+  await syncImageColumns(env, u.id);
 }
 
 // Who is asking, and are they allowed to use member features?
@@ -1288,7 +1580,8 @@ function memberPublic(row, extra = {}) {
     id: row.discord_id,
     slug: row.slug,
     name: row.display_name,
-    avatar: row.avatar || "",
+    avatar: row.pic || row.avatar || "",
+    banner: row.banner || "",
     bio: row.bio || "",
     games: row.games || "",
     platforms: safeParse(row.platforms, {}),
@@ -1321,7 +1614,7 @@ async function memberRoutes(request, env, path, url) {
     return json({
       signedIn: true,
       name: (member && member.display_name) || info.name || "",
-      avatar: (member && member.avatar) || info.avatar || "",
+      avatar: (member && (member.pic || member.avatar)) || info.avatar || "",
       memberSlug: member ? member.slug : null,
       creatorSlug: creator && creator.has_role ? creator.slug : null,
       admin: isAdmin(env, session.discordId),
@@ -1331,13 +1624,36 @@ async function memberRoutes(request, env, path, url) {
   }
 
   if (!session) return json({ error: "Sign in with Discord first." }, 401);
+
+  /* ----- delete my account (works for anyone signed in) ----- */
+  if (path === "/api/me/delete" && method === "POST") {
+    const b = (await readJson(request)) || {};
+    if (b.confirm !== "DELETE") return json({ error: 'Type DELETE to confirm.' }, 400);
+    const id = session.discordId;
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM messages WHERE sender = ? OR recipient = ?").bind(id, id),
+      env.DB.prepare("DELETE FROM connections WHERE a = ? OR b = ?").bind(id, id),
+      env.DB.prepare("DELETE FROM blocks WHERE blocker = ? OR blocked = ?").bind(id, id),
+      env.DB.prepare("DELETE FROM reports WHERE reporter = ?").bind(id),
+      env.DB.prepare("DELETE FROM images WHERE discord_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM game_scores WHERE discord_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM giveaway_entries WHERE discord_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM live_minutes WHERE discord_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM members WHERE discord_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM creators WHERE discord_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM kv WHERE k = ? OR k = ?").bind(`user:${id}`, `alerted:${id}`),
+      env.DB.prepare("DELETE FROM sessions WHERE discord_id = ?").bind(id),
+    ]);
+    return json({ ok: true }, 200, { "set-cookie": cookie(SESSION_COOKIE, "", 0) });
+  }
+
   if (!member) return json({ error: "Member features are for people in the ToLB Discord. Join, then sign in again." }, 403);
   if (member.hidden) return json({ error: "Your member profile has been paused by a ToLB admin." }, 403);
   const me = session.discordId;
 
   /* ----- my profile ----- */
   if (path === "/api/me/member" && method === "GET") {
-    return json({ ...memberPublic(member), options: { platforms: PLATFORM_KEYS, lookingFor: LOOKING_FOR } });
+    return json({ ...memberPublic(member), images: await imageUrls(env, me), options: { platforms: PLATFORM_KEYS, lookingFor: LOOKING_FOR } });
   }
 
   if (path === "/api/me/member" && method === "PUT") {
@@ -1473,6 +1789,24 @@ async function memberRoutes(request, env, path, url) {
     }
   }
 
+  /* ----- reports ----- */
+  if (path === "/api/reports" && method === "POST") {
+    const b = (await readJson(request)) || {};
+    const target = String(b.memberId || "");
+    if (!/^\d{5,25}$/.test(target) || target === me) return json({ error: "Invalid member." }, 400);
+    const exists = await env.DB.prepare("SELECT 1 FROM members WHERE discord_id = ?").bind(target).first();
+    if (!exists) return json({ error: "Member not found." }, 404);
+    const reason = REPORT_REASONS.includes(b.reason) ? b.reason : null;
+    if (!reason) return json({ error: "Pick a reason." }, 400);
+    const recent = (await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND created_at > datetime('now', '-1 day')"
+    ).bind(me).first()).n;
+    if (recent >= 10) return json({ error: "You've sent a lot of reports today. A ToLB admin will review them." }, 429);
+    await env.DB.prepare("INSERT INTO reports (reporter, reported, reason, details) VALUES (?, ?, ?, ?)")
+      .bind(me, target, reason, cleanText(b.details, 500)).run();
+    return json({ ok: true });
+  }
+
   /* ----- messages (friends only) ----- */
   if (path === "/api/messages" && method === "GET") {
     const { results } = await env.DB.prepare(
@@ -1520,6 +1854,53 @@ async function memberRoutes(request, env, path, url) {
   return json({ error: "Not found" }, 404);
 }
 
+/* ---------- Crown Run weekly high scores ---------- */
+function maxPlausibleScore(ms) {
+  const t = ms / 1000;
+  const distance = 360 * t + 4.5 * t * t;
+  return Math.floor((distance / 40 + 25 * (t / 0.55 + 1)) * 1.3) + 50;
+}
+
+async function arcadeRoutes(request, env) {
+  const week = weekStart(new Date());
+  const { session, member } = await memberContext(request, env);
+  const canSave = !!(member && !member.hidden);
+  if (request.method === "GET") {
+    const { results } = await env.DB.prepare(
+      `SELECT g.discord_id, g.score, m.display_name, m.slug, COALESCE(m.pic, m.avatar) AS avatar FROM game_scores g
+         JOIN members m ON m.discord_id = g.discord_id
+        WHERE g.week_start = ? AND m.hidden = 0 ORDER BY g.score DESC, g.updated_at ASC LIMIT 10`
+    ).bind(week).all();
+    let mine = null;
+    if (canSave) {
+      const r = await env.DB.prepare("SELECT score FROM game_scores WHERE discord_id = ? AND week_start = ?").bind(session.discordId, week).first();
+      if (r) {
+        const above = (await env.DB.prepare("SELECT COUNT(*) AS n FROM game_scores WHERE week_start = ? AND score > ?").bind(week, r.score).first()).n;
+        mine = { score: r.score, rank: above + 1 };
+      }
+    }
+    return json({
+      week, signedIn: !!session, canSave, mine,
+      top: results.map((r) => ({ name: r.display_name, slug: r.slug, avatar: r.avatar || "", score: r.score, me: !!session && r.discord_id === session.discordId })),
+    });
+  }
+  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (!sameOrigin(request, env)) return json({ error: "Bad origin" }, 403);
+  if (!session) return json({ error: "Sign in with Discord to save your score." }, 401);
+  if (!canSave) return json({ error: "Join the ToLB Discord to get on the board." }, 403);
+  const b = (await readJson(request)) || {};
+  const score = Math.floor(Number(b.score));
+  const ms = Math.floor(Number(b.ms));
+  if (!Number.isFinite(score) || !Number.isFinite(ms) || score < 1 || ms < 500 || ms > 3 * 3600 * 1000) return json({ error: "Invalid score." }, 400);
+  if (score > maxPlausibleScore(ms)) return json({ error: "That score doesn't add up." }, 400);
+  await env.DB.prepare(
+    `INSERT INTO game_scores (discord_id, week_start, name, score, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(discord_id, week_start) DO UPDATE SET score = excluded.score, name = excluded.name, updated_at = excluded.updated_at
+     WHERE excluded.score > game_scores.score`
+  ).bind(session.discordId, week, member.display_name, score).run();
+  return json({ ok: true });
+}
+
 /* ---------- admin: members ---------- */
 
 async function adminMemberRoutes(request, env, path) {
@@ -1534,6 +1915,25 @@ async function adminMemberRoutes(request, env, path) {
     return json(results.map((r) => ({ id: r.discord_id, slug: r.slug, name: r.display_name, games: r.games, hidden: !!r.hidden, lastSeen: r.last_seen })));
   }
 
+  if (path === "/api/admin/reports" && request.method === "GET") {
+    const { results } = await env.DB.prepare(
+      `SELECT r.*, a.display_name AS reporter_name, a.slug AS reporter_slug, t.display_name AS reported_name, t.slug AS reported_slug, t.hidden AS reported_hidden
+         FROM reports r LEFT JOIN members a ON a.discord_id = r.reporter LEFT JOIN members t ON t.discord_id = r.reported
+        ORDER BY r.status = 'open' DESC, r.id DESC LIMIT 200`
+    ).all();
+    return json(results.map((r) => ({
+      id: r.id, reason: r.reason, details: r.details, status: r.status, at: r.created_at,
+      reporter: { id: r.reporter, name: r.reporter_name || "(deleted)", slug: r.reporter_slug },
+      reported: { id: r.reported, name: r.reported_name || "(deleted)", slug: r.reported_slug, hidden: !!r.reported_hidden },
+    })));
+  }
+  const rep = path.match(/^\/api\/admin\/reports\/(\d{1,9})$/);
+  if (rep && request.method === "PUT") {
+    const b = (await readJson(request)) || {};
+    if (!["open", "resolved"].includes(b.status)) return json({ error: "Invalid data" }, 400);
+    await env.DB.prepare("UPDATE reports SET status = ? WHERE id = ?").bind(b.status, Number(rep[1])).run();
+    return json({ ok: true });
+  }
   const m = path.match(/^\/api\/admin\/members\/(\d{5,25})$/);
   if (m && request.method === "PUT") {
     const b = (await readJson(request)) || {};
