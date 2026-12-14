@@ -208,6 +208,40 @@ async function loadMembers() {
     });
 }
 
+/* ---------- status ---------- */
+
+async function loadStatus() {
+    const s = await ToLB.get("/api/admin/status");
+    const grid = $("statusGrid");
+    grid.innerHTML = "";
+    const ago = (iso) => {
+        if (!iso) return "never";
+        const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+        return m < 1 ? "just now" : m < 60 ? `${m} min ago` : ToLB.when(iso);
+    };
+    const row = (label, ok, detail, warn) => {
+        const item = el("div", "status-item " + (ok ? (warn ? "warn" : "ok") : "off"));
+        item.appendChild(el("span", "status-dot", ok ? (warn ? "!" : "✓") : "–"));
+        const t = el("div");
+        t.appendChild(el("strong", "", label));
+        t.appendChild(el("p", "muted small", detail));
+        item.appendChild(t);
+        grid.appendChild(item);
+    };
+    const plat = (key, name, count, unit) => {
+        const err = s.errors[key];
+        if (!s.keys[key]) return row(name, false, `Not set up (no ${name} key in Cloudflare).`);
+        if (err) return row(name, true, `Last error ${ago(err.at)}: ${err.msg}`, true);
+        row(name, true, `Working. ${count} ${unit} being checked.`);
+    };
+    row("Discord sign-in", s.keys.discordLogin, s.keys.discordLogin ? "Keys found." : "Missing DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET.");
+    plat("twitch", "Twitch", s.creators.twitch, "connected channel(s)");
+    plat("kick", "Kick", s.creators.kick, "channel(s)");
+    plat("youtube", "YouTube", s.creators.youtube, "channel(s)");
+    row("Discord go-live alerts", s.keys.liveAlerts, s.keys.liveAlerts ? "Webhook found. Alerts post when someone goes live." : "Not set up (no DISCORD_LIVE_WEBHOOK secret).");
+    row("Last live check", !!s.lastCheck, `${ago(s.lastCheck)} · ${s.creators.live} live right now`);
+}
+
 /* ---------- reports ---------- */
 
 async function loadReports() {
@@ -257,4 +291,5 @@ async function loadReports() {
     loadEvents().catch(() => {});
     loadMembers().catch(() => {});
     loadReports().catch(() => {});
+    loadStatus().catch(() => {});
 })();

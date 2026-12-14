@@ -141,7 +141,7 @@ export default {
       if (path === "/api/arcade") return arcadeRoutes(request, env);
 
       // admin tools
-      if (path.startsWith("/api/admin/members") || path.startsWith("/api/admin/reports")) return adminMemberRoutes(request, env, path);
+      if (path.startsWith("/api/admin/members") || path.startsWith("/api/admin/reports") || path === "/api/admin/status") return adminMemberRoutes(request, env, path);
       if (path.startsWith("/api/admin/") && path !== "/api/admin/creators" && !/^\/api\/admin\/creators\//.test(path)) {
         return adminRoutes(request, env, path);
       }
@@ -1199,8 +1199,18 @@ async function refreshLive(env) {
   ).all();
   if (!results.length) return;
 
-  const safe = (p) => p.catch((e) => { console.error(e); return null; });
-  const [tw, kk, yt] = await Promise.all([safe(twitchLive(env, results)), safe(kickLive(env, results)), safe(youtubeLive(env, results))]);
+  // remember the last error per platform so /admin can show it
+  const safe = (name, p) => p.then(async (v) => {
+    await env.DB.prepare("DELETE FROM kv WHERE k = ?").bind(`live_error:${name}`).run();
+    return v;
+  }).catch(async (e) => {
+    console.error(e);
+    await kvSet(env, `live_error:${name}`, JSON.stringify({ at: new Date().toISOString(), msg: String(e && e.message || e).slice(0, 200) }), null);
+    return null;
+  });
+  const [tw, kk, yt] = await Promise.all([
+    safe("twitch", twitchLive(env, results)), safe("kick", kickLive(env, results)), safe("youtube", youtubeLive(env, results)),
+  ]);
 
   const now = new Date().toISOString();
   const week = weekStart(new Date());
@@ -1915,6 +1925,30 @@ async function adminMemberRoutes(request, env, path) {
     return json(results.map((r) => ({ id: r.discord_id, slug: r.slug, name: r.display_name, games: r.games, hidden: !!r.hidden, lastSeen: r.last_seen })));
   }
 
+  if (path === "/api/admin/status" && request.method === "GET") {
+    const errors = {};
+    for (const k of ["twitch", "kick", "youtube"]) {
+      const v = await kvGet(env, `live_error:${k}`);
+      errors[k] = v ? safeParse(v, null) : null;
+    }
+    const last = await kvGet(env, "live_refreshed");
+    const counts = await env.DB.prepare(
+      `SELECT SUM(twitch != '' AND twitch_verified = 1) AS twitch, SUM(kick != '') AS kick, SUM(youtube != '') AS youtube, SUM(is_live) AS live
+         FROM creators WHERE has_role = 1 AND hidden = 0`
+    ).first();
+    return json({
+      keys: {
+        discordLogin: !!(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET),
+        twitch: !!(env.TWITCH_CLIENT_ID && env.TWITCH_CLIENT_SECRET),
+        kick: !!(env.KICK_CLIENT_ID && env.KICK_CLIENT_SECRET),
+        youtube: !!env.YOUTUBE_API_KEY,
+        liveAlerts: !!env.DISCORD_LIVE_WEBHOOK,
+      },
+      lastCheck: last ? new Date(Number(last)).toISOString() : null,
+      errors,
+      creators: { twitch: counts.twitch || 0, kick: counts.kick || 0, youtube: counts.youtube || 0, live: counts.live || 0 },
+    });
+  }
   if (path === "/api/admin/reports" && request.method === "GET") {
     const { results } = await env.DB.prepare(
       `SELECT r.*, a.display_name AS reporter_name, a.slug AS reporter_slug, t.display_name AS reported_name, t.slug AS reported_slug, t.hidden AS reported_hidden

@@ -1844,3 +1844,13 @@ a:hover > .card-cta { color: var(--gold); transform: translateX(4px); }
         background: linear-gradient(180deg, rgba(5, 3, 10, 0.45) 0%, rgba(5, 3, 10, 0.85) 45%, rgba(5, 3, 10, 0.95) 100%), var(--banner) center top / cover no-repeat;
     }
 }
+
+/* admin status */
+.status-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.status-item { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; background: var(--midnight); border-left: 3px solid var(--muted); }
+.status-item strong { display: block; margin-bottom: 2px; }
+.status-dot { flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; background: #2A2238; color: var(--muted); }
+.status-item.ok { border-left-color: #5BE38A; }
+.status-item.ok .status-dot { background: #5BE38A; color: #062010; }
+.status-item.warn { border-left-color: var(--gold); }
+.status-item.warn .status-dot { background: var(--gold); color: #1A0E00; }
